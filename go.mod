@@ -67,7 +67,7 @@ require (
 	github.com/huandu/xstrings v1.6.6
 	github.com/magefile/mage v1.17.2
 	github.com/masahiro331/go-xfs-filesystem v0.0.0-20261121071311-4626f2d5e0aa
-	github.com/microsoft/kiota-abstractions-go v1.12.2
+	github.com/microsoft/kiota-abstractions-go v1.12.3
 	github.com/microsoftgraph/msgraph-sdk-go v1.107.0
 	github.com/microsoftgraph/msgraph-sdk-go-core v1.4.1
 	github.com/mikefarah/yq/v4 v4.54.3
@@ -360,7 +360,7 @@ require (
 	github.com/lestrrat-go/dsig-secp256k1 v1.0.0 // indirect
 	github.com/lestrrat-go/httpcc v1.0.1 // indirect
 	github.com/lestrrat-go/httprc/v3 v3.0.6 // indirect
-	github.com/lestrrat-go/jwx/v3 v3.4.0 // indirect
+	github.com/lestrrat-go/jwx/v3 v3.5.0 // indirect
 	github.com/lestrrat-go/option/v2 v2.0.0 // indirect
 	github.com/lib/pq v1.12.3 // indirect
 	github.com/liggitt/tabwriter v0.0.0-20181228230101-89fcab3d43de // indirect
@@ -377,9 +377,9 @@ require (
 	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/mattn/go-shellwords v1.0.17 // indirect
 	github.com/microsoft/kiota-authentication-azure-go v1.3.1 // indirect
-	github.com/microsoft/kiota-http-go v1.7.0 // indirect
+	github.com/microsoft/kiota-http-go v1.7.1 // indirect
 	github.com/microsoft/kiota-serialization-form-go v1.1.8 // indirect
-	github.com/microsoft/kiota-serialization-json-go v1.1.5 // indirect
+	github.com/microsoft/kiota-serialization-json-go v1.1.6 // indirect
 	github.com/microsoft/kiota-serialization-multipart-go v1.1.7 // indirect
 	github.com/microsoft/kiota-serialization-text-go v1.1.8 // indirect
 	github.com/miekg/dns v1.1.73 // indirect
@@ -556,9 +556,9 @@ require (
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3 // indirect
 	kernel.org/pub/linux/libs/security/libcap/cap v1.2.78 // indirect
 	kernel.org/pub/linux/libs/security/libcap/psx v1.2.78 // indirect
-	modernc.org/libc v1.82.13 // indirect
+	modernc.org/libc v1.82.14 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.13.0 // indirect
+	modernc.org/memory v1.13.1 // indirect
 	mvdan.cc/sh/v3 v3.14.1 // indirect
 	oras.land/oras-go/v2 v2.7.0 // indirect
 	sigs.k8s.io/controller-runtime v0.25.3 // indirect
