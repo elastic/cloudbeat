@@ -82,8 +82,14 @@ func newCachedRegionSelector(selector RegionsSelector, cache string, keep time.D
 func (s *cachedRegionSelector) Regions(ctx context.Context, cfg aws.Config) ([]string, error) {
 	log := clog.NewLogger("aws")
 
+	key, err := s.cacheKey(ctx, cfg)
+	if err != nil {
+		log.Errorf("Failed getting credentials for regions cache: %v", err)
+		return nil, err
+	}
+
 	// Make sure that consequent calls to the function will keep trying to retrieve the regions list until it succeeds.
-	cachedObject := s.getCache()
+	cachedObject := s.getCache(key)
 	if cachedObject != nil {
 		return cachedObject, nil
 	}
@@ -92,30 +98,44 @@ func (s *cachedRegionSelector) Regions(ctx context.Context, cfg aws.Config) ([]s
 	defer s.lock.Unlock()
 	log.Debug("RegionsSelector starting to retrieve regions")
 	var output []string
-	output, err := s.client.Regions(ctx, cfg)
+	output, err = s.client.Regions(ctx, cfg)
 	if err != nil {
 		log.Errorf("Failed getting regions: %v", err)
 		return nil, err
 	}
 
-	if !s.setCache(output) {
+	if !s.setCache(key, output) {
 		log.Errorf("Failed setting regions cache")
 	}
 	return output, nil
 }
 
-func (s *cachedRegionSelector) setCache(list []string) bool {
+// cacheKey scopes the cache to the credentials, because each account (organization member) has its own enabled regions.
+func (s *cachedRegionSelector) cacheKey(ctx context.Context, cfg aws.Config) (string, error) {
+	if cfg.Credentials == nil {
+		return s.key, nil
+	}
+
+	creds, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	return s.key + "-" + creds.AccessKeyID, nil
+}
+
+func (s *cachedRegionSelector) setCache(key string, list []string) bool {
 	cache := &cachedRegions{
 		regions: list,
 	}
 
-	return ristrettoCache.SetWithTTL(s.key, cache, 1, s.keep)
+	return ristrettoCache.SetWithTTL(key, cache, 1, s.keep)
 }
 
-func (s *cachedRegionSelector) getCache() []string {
+func (s *cachedRegionSelector) getCache(key string) []string {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
-	cachedObject, ok := ristrettoCache.Get(s.key)
+	cachedObject, ok := ristrettoCache.Get(key)
 	if !ok {
 		return nil
 	}

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
@@ -125,6 +126,30 @@ func (s *CachedRegionSelectorTestSuite) TestCachedRegionSelector_CacheEvictionFl
 	s.Require().NoError(err)
 	s.Equal([]string{usRegion, euRegion}, result)
 	mocked.AssertNumberOfCalls(s.T(), "Regions", 3)
+}
+
+func (s *CachedRegionSelectorTestSuite) TestCachedRegionSelector_CachePerAccount() {
+	selector, mocked := s.initTest()
+	accountA := awssdk.Config{Credentials: credentials.NewStaticCredentialsProvider("AKID-A", "secret", "")}
+	accountB := awssdk.Config{Credentials: credentials.NewStaticCredentialsProvider("AKID-B", "secret", "")}
+	mocked.EXPECT().Regions(mock.Anything, accountA).Return([]string{usRegion}, nil).Once()
+	mocked.EXPECT().Regions(mock.Anything, accountB).Return([]string{usRegion, euRegion}, nil).Once()
+	t := s.T()
+
+	result, err := selector.Regions(t.Context(), accountA)
+	s.Require().NoError(err)
+	s.Equal([]string{usRegion}, result)
+	time.Sleep(10 * time.Millisecond)
+
+	result, err = selector.Regions(t.Context(), accountB)
+	s.Require().NoError(err)
+	s.Equal([]string{usRegion, euRegion}, result)
+	time.Sleep(10 * time.Millisecond)
+
+	result, err = selector.Regions(t.Context(), accountA)
+	s.Require().NoError(err)
+	s.Equal([]string{usRegion}, result)
+	mocked.AssertNumberOfCalls(s.T(), "Regions", 2)
 }
 
 func (s *CachedRegionSelectorTestSuite) TestCachedRegionSelector_FirstFail() {
