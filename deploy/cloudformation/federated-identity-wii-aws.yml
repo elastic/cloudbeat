@@ -598,21 +598,7 @@ Resources:
       Roles:
         - !Ref ElasticWorkloadIdentityRole
 
-  # When Kibana launches this stack with ElasticCallbackUrl and
-  # ElasticCallbackToken, the function below sends the new role's ARN and the
-  # stack ARN back to Kibana. It always answers SUCCESS, so a failed report
-  # never rolls back the stack.
-  #
-  # The report also carries a signed STS GetCallerIdentity request, so Kibana
-  # can check which AWS account sent it. That call needs no extra IAM
-  # permission.
-  #
-  # The code is a copy of callback.py from cloud-iac-provisioner
-  # (blueprints/aws/workload_identity_federation/patches/common/), with blank
-  # and comment lines dropped to fit CloudFormation's 4096-byte inline limit.
-  # Keep the two in sync. To refresh the copy, run
-  #   grep -vE '^\s*(#|$)' callback.py | sed 's/^/          /'
-  # and paste the output over the ZipFile block.
+  # Reports the new role ARN and stack ARN back to Kibana with proof of the sending AWS account; a failed report never rolls back the stack.
   ElasticCallbackFunctionRole:
     Type: AWS::IAM::Role
     Properties:
