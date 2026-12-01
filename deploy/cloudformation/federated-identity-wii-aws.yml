@@ -627,6 +627,7 @@ Resources:
           import os
           import time
           import urllib.error
+          import urllib.parse
           import urllib.request
           from concurrent.futures import ThreadPoolExecutor
           import boto3
@@ -659,7 +660,7 @@ Resources:
                   data=STS_BODY,
                   headers={
                       "Content-Type": "application/x-www-form-urlencoded",
-                      "x-elastic-callback-id": url.rstrip("/").rsplit("/", 1)[-1],
+                      "x-elastic-callback-id": urllib.parse.urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1],
                       "x-elastic-report-sha256": hashlib.sha256(digest).hexdigest(),
                   },
               )
