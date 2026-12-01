@@ -44,7 +44,9 @@
         "workloadIdentitySubject": "[format('{0}:{1}', variables('elastic').elasticResourceType, variables('elastic').elasticResourceId)]",
         "elasticCloudConnectorId": "[guid(subscription().subscriptionId, resourceGroup().id, deployment().name)]",
         "userAssignedIdentityName": "[concat('ElasticCloudIdentity-', variables('elasticCloudConnectorId'))]",
-        "federatedIdentityCredentialsName": "[concat(variables('userAssignedIdentityName'), '/', 'fic-', uniqueString(resourceGroup().id))]"
+        "federatedIdentityCredentialsName": "[concat(variables('userAssignedIdentityName'), '/', 'fic-', uniqueString(resourceGroup().id))]",
+        "roleDefinitionGuid": "43d0d8ad-25c7-4714-9337-8ba259a9fe05",
+        "roleAssignmentDeploymentName": "[concat('ElasticCloudRoleAssignment-', variables('elasticCloudConnectorId'))]"
     },
     "resources": [
         {
@@ -73,6 +75,63 @@
                     }
                 }
             ]
+        },
+        {
+            "type": "Microsoft.Resources/deployments",
+            "apiVersion": "2024-11-01",
+            "name": "[variables('roleAssignmentDeploymentName')]",
+            "subscriptionId": "[subscription().subscriptionId]",
+            "location": "[parameters('location')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('userAssignedIdentityName'))]"
+            ],
+            "properties": {
+                "expressionEvaluationOptions": {
+                    "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                    "PrincipalId": {
+                        "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('userAssignedIdentityName')), '2024-11-30').principalId]"
+                    },
+                    "RoleDefinitionGuid": {
+                        "value": "[variables('roleDefinitionGuid')]"
+                    }
+                },
+                "template": {
+                    "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+                    "contentVersion": "1.0.0.0",
+                    "parameters": {
+                        "PrincipalId": {
+                            "type": "string"
+                        },
+                        "RoleDefinitionGuid": {
+                            "type": "string"
+                        }
+                    },
+                    "variables": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', parameters('RoleDefinitionGuid'))]"
+                    },
+                    "resources": [
+                        {
+                            "type": "Microsoft.Authorization/roleAssignments",
+                            "apiVersion": "2022-04-01",
+                            "name": "[guid(subscription().id, parameters('PrincipalId'), variables('roleDefinitionId'))]",
+                            "properties": {
+                                "roleDefinitionId": "[variables('roleDefinitionId')]",
+                                "principalId": "[parameters('PrincipalId')]",
+                                "principalType": "ServicePrincipal"
+                            }
+                        }
+                    ],
+                    "outputs": {
+                        "RoleAssignmentId": {
+                            "type": "string",
+                            "value": "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', guid(subscription().id, parameters('PrincipalId'), variables('roleDefinitionId')))]"
+                        }
+                    }
+                }
+            }
         }
     ],
     "outputs": {
@@ -95,6 +154,13 @@
         "Subject": {
             "type": "string",
             "value": "[variables('workloadIdentitySubject')]"
+        },
+        "RoleAssignmentId": {
+            "type": "string",
+            "metadata": {
+                "description": "The Monitoring Reader role assignment of the identity on the subscription. Deleting the resource group does not delete it; delete it manually in Access control (IAM) after you delete the resource group."
+            },
+            "value": "[reference(variables('roleAssignmentDeploymentName')).outputs.RoleAssignmentId.value]"
         }
     }
 }
