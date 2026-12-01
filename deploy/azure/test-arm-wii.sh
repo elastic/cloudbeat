@@ -54,7 +54,8 @@ deploy_ok() { # name query expected-issuer expected-subject
     local out
     # az returns the output names in camelCase
     out=$(az deployment group create -g "$rg" -n "$1" --template-uri "$blob&$2" --query properties.outputs -o json) || {
-        fail "$1: deployment failed"; return
+        fail "$1: deployment failed"
+        return
     }
     expect_eq "$1 Issuer" "$(jq -r .issuer.value <<<"$out")" "$3"
     expect_eq "$1 Subject" "$(jq -r .subject.value <<<"$out")" "$4"
@@ -118,6 +119,7 @@ deploy_fails environment-not-allowed "elasticCloudEnvironment must be one of pro
     --template-uri "$blob&$(query prod deployment aws us-east-1)"
 
 [[ $failures -eq 0 ]] || {
-    echo "$failures check(s) failed"; exit 1
+    echo "$failures check(s) failed"
+    exit 1
 }
 echo "ok"
