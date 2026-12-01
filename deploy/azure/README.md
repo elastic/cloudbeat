@@ -98,6 +98,10 @@ bucket must allow CORS for `https://portal.azure.com`.
 
 The outputs `TenantId`, `ClientId`, and `ElasticCloudConnectorId` go into the Kibana cloud connector.
 
+To test a change to the template, run [`test-arm-wii.sh`](./test-arm-wii.sh) with `az` logged in as Owner of a test
+subscription. It deploys the template from a URL with the query string, checks the outputs, the role assignment, and
+the error messages, and then deletes what it created.
+
 > [!NOTE]
 > Deleting the resource group does not delete the Monitoring Reader role assignment, because it is on the
 > subscription. Delete it in **Access control (IAM)** of the subscription. The `RoleAssignmentId` output has its ID.
