@@ -6,14 +6,20 @@ import data.lib.test
 import future.keywords.if
 
 test_violation if {
-	eval_fail with input as rule_input("")
 	eval_fail with input as rule_input("--disable-admission-plugins=NamespaceLifecycle")
 	eval_fail with input as rule_input("--disable-admission-plugins=PodNodeSelector,NamespaceLifecycle")
+	eval_fail with input as rule_input("--admission-control=NodeRestriction")
 }
 
 test_pass if {
 	eval_pass with input as rule_input("--disable-admission-plugins=AlwaysDeny")
 	eval_pass with input as rule_input("--disable-admission-plugins=PodNodeSelector,AlwaysDeny")
+	eval_pass with input as rule_input("--disable-admission-plugins=")
+
+	# NamespaceLifecycle is enabled by default, so a missing --disable-admission-plugins passes
+	eval_pass with input as rule_input("")
+	eval_pass with input as rule_input("--enable-admission-plugins=NodeRestriction,NamespaceLifecycle")
+	eval_pass with input as rule_input("--admission-control=NodeRestriction,NamespaceLifecycle")
 }
 
 test_not_evaluated if {
