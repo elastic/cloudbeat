@@ -27,13 +27,13 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.11
 	github.com/aws/aws-sdk-go-v2/service/accessanalyzer v1.57.14
 	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.82.2
-	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.86.2
+	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.87.0
 	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.65.14
 	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.77.0
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.92.4
 	github.com/aws/aws-sdk-go-v2/service/configservice v1.76.2
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.351.0
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.69.2
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.0
 	github.com/aws/aws-sdk-go-v2/service/eks v1.105.8
 	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.42.2
 	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.2
