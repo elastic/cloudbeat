@@ -236,8 +236,8 @@ github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.3 h1:7YEvuHU19xA8Ikc8r9uegbo
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.3/go.mod h1:jYPx4d1dVRRoLIqcTiwhsusN4CqE/PLh516bn/LEhWw=
 github.com/aws/aws-sdk-go-v2/service/ebs v1.43.8 h1:hzamgI2Pz6HzyF7ntr9ps+KzBKs3xKiBdnm+zcffzIg=
 github.com/aws/aws-sdk-go-v2/service/ebs v1.43.8/go.mod h1:QDkiX8qwB3f4K3EabM5/ov8Jbi7VJaQ3sSQfXlsUDww=
-github.com/aws/aws-sdk-go-v2/service/ec2 v1.350.2 h1:JohP9To4S31937ChcN87LOGGHWcv/lQ8B96XKUbmV30=
-github.com/aws/aws-sdk-go-v2/service/ec2 v1.350.2/go.mod h1:JbB+shRXmk18Y4V+GnOzGWFkIjA8ZfGSgtPUgs4X+7E=
+github.com/aws/aws-sdk-go-v2/service/ec2 v1.351.0 h1:TnUgBWOrZDV3Uw44f7nMrv0GwU3bF2+mnmnPLUiNKSI=
+github.com/aws/aws-sdk-go-v2/service/ec2 v1.351.0/go.mod h1:JbB+shRXmk18Y4V+GnOzGWFkIjA8ZfGSgtPUgs4X+7E=
 github.com/aws/aws-sdk-go-v2/service/ecr v1.69.2 h1:ivDdjL0eqQ9DZIc0tDz6g6q8BHjvDOIypD288ePUPN4=
 github.com/aws/aws-sdk-go-v2/service/ecr v1.69.2/go.mod h1:2vvhwechC5E5R1y7ZYD3EEvD8zEMKIJJ4rAGf/fAeG4=
 github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.42.2 h1:2hXfXKpWM79OUhlOc1sWhGCQjmYXF78129drk1DBTBE=
@@ -266,10 +266,10 @@ github.com/aws/aws-sdk-go-v2/service/rds v1.135.0 h1:d2DEOzZdL9f1R4k2Rv/Iialuzyz
 github.com/aws/aws-sdk-go-v2/service/rds v1.135.0/go.mod h1:aetvu44/qF10C/pD6wRDQ7Vs+0lk2fZMt+jE7qvFEd0=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.65.10 h1:8DaAa7LNudNOcUOjVGe9pEqYs1ASbryLS2bvrrPOXrA=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.65.10/go.mod h1:6amAo95XiktlgMb0blErtqRNw2+Lhz2pJsE1tNDQgUU=
-github.com/aws/aws-sdk-go-v2/service/s3 v1.116.2 h1:ueJDp7iBzU4PPo+kRHdkgAXWQ0MNELoebDHSnPinVWg=
-github.com/aws/aws-sdk-go-v2/service/s3 v1.116.2/go.mod h1:AJxrBhiUkirKaX6X4SwyQQYcYy66zrcpAKrhvevekWY=
-github.com/aws/aws-sdk-go-v2/service/s3control v1.81.3 h1:TwglVA8CYLN4fvhUC4kMwIbJrY5l08n9r9JWmVECqOE=
-github.com/aws/aws-sdk-go-v2/service/s3control v1.81.3/go.mod h1:gHO7uMV9uAtClKvwLvCNjRZpdBI/FvZeXvvSBxu2J/g=
+github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0 h1:NFkhhMGBWcXIG/WbJh9rH/aEf0fr6F4ZvG3kfKQiQ5I=
+github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0/go.mod h1:AJxrBhiUkirKaX6X4SwyQQYcYy66zrcpAKrhvevekWY=
+github.com/aws/aws-sdk-go-v2/service/s3control v1.82.0 h1:A7fPyqAq7EIM6Px44nrUHCULiQPF09a/QswlqQRW7vE=
+github.com/aws/aws-sdk-go-v2/service/s3control v1.82.0/go.mod h1:gHO7uMV9uAtClKvwLvCNjRZpdBI/FvZeXvvSBxu2J/g=
 github.com/aws/aws-sdk-go-v2/service/securityhub v1.88.2 h1:RmvKhRcJTee1UGPNhXUg2e0djAjBOyRkK+QoLBraMPI=
 github.com/aws/aws-sdk-go-v2/service/securityhub v1.88.2/go.mod h1:eu8KyH1ldSYXqnblrugTqK2107ltGHiqsW7OM0pxk2Q=
 github.com/aws/aws-sdk-go-v2/service/signin v1.14.2 h1:jY6/9VqXDU4CBpd4RkG12VvbOWKEP3jNo5wZnz1rFSE=
