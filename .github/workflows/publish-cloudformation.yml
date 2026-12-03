@@ -9,6 +9,7 @@ on:
     paths:
       - deploy/asset-inventory-cloudformation/*.yml
       - deploy/cloudformation/*.yml
+      - deploy/azure/ARM-for-cloud-connectors-wii.json
       - scripts/publish_cft.sh
       - .github/workflows/publish-cloudformation.yml
       - version/version.go
