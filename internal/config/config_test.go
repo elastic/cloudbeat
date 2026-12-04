@@ -194,6 +194,90 @@ config:
 				},
 			},
 		},
+		{ // AWS with max_concurrent_accounts
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      account_type: organization-account
+      max_concurrent_accounts: 7
+`,
+			expectedType: "cis_aws",
+			expectedCloudConfig: CloudConfig{
+				Aws: AwsConfig{
+					AccountType:           "organization-account",
+					MaxConcurrentAccounts: 7,
+				},
+				Gcp: defaultGCPConfig(),
+			},
+		},
+		{ // AWS with overwrite env var: the env var wins over max_concurrent_accounts
+			overwriteEnvs: func(t *testing.T) {
+				t.Helper()
+				t.Setenv(CloudbeatAWSMaxConcurrentAccountsEnvVar, "2")
+			},
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      account_type: organization-account
+      max_concurrent_accounts: 7
+`,
+			expectedType: "cis_aws",
+			expectedCloudConfig: CloudConfig{
+				Aws: AwsConfig{
+					AccountType:           "organization-account",
+					MaxConcurrentAccounts: 2,
+				},
+				Gcp: defaultGCPConfig(),
+			},
+		},
+		{ // AWS with an overwrite env var that is not a number: max_concurrent_accounts stays
+			overwriteEnvs: func(t *testing.T) {
+				t.Helper()
+				t.Setenv(CloudbeatAWSMaxConcurrentAccountsEnvVar, "many")
+			},
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      account_type: organization-account
+      max_concurrent_accounts: 7
+`,
+			expectedType: "cis_aws",
+			expectedCloudConfig: CloudConfig{
+				Aws: AwsConfig{
+					AccountType:           "organization-account",
+					MaxConcurrentAccounts: 7,
+				},
+				Gcp: defaultGCPConfig(),
+			},
+		},
+		{ // AWS with an overwrite env var below 1: max_concurrent_accounts stays
+			overwriteEnvs: func(t *testing.T) {
+				t.Helper()
+				t.Setenv(CloudbeatAWSMaxConcurrentAccountsEnvVar, "0")
+			},
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      account_type: organization-account
+      max_concurrent_accounts: 7
+`,
+			expectedType: "cis_aws",
+			expectedCloudConfig: CloudConfig{
+				Aws: AwsConfig{
+					AccountType:           "organization-account",
+					MaxConcurrentAccounts: 7,
+				},
+				Gcp: defaultGCPConfig(),
+			},
+		},
 	}
 
 	for i, test := range tests {
@@ -209,6 +293,25 @@ config:
 
 			s.Equal(test.expectedType, c.Benchmark)
 			s.Equal(test.expectedCloudConfig, c.CloudConfig)
+		})
+	}
+}
+
+func (s *ConfigTestSuite) TestAwsAccountConcurrency() {
+	tests := []struct {
+		name     string
+		value    int
+		expected int
+	}{
+		{name: "not set", value: 0, expected: DefaultAwsMaxConcurrentAccounts},
+		{name: "below 1", value: -5, expected: DefaultAwsMaxConcurrentAccounts},
+		{name: "set", value: 1, expected: 1},
+		{name: "above the default", value: 40, expected: 40},
+	}
+
+	for _, test := range tests {
+		s.Run(test.name, func() {
+			s.Equal(test.expected, AwsConfig{MaxConcurrentAccounts: test.value}.AccountConcurrency())
 		})
 	}
 }

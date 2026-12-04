@@ -21,6 +21,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -73,10 +74,25 @@ type CloudConfig struct {
 }
 
 type AwsConfig struct {
-	Cred                  aws.ConfigAWS `config:"credentials"`
-	AccountType           string        `config:"account_type"`
-	CloudConnectors       bool          `config:"supports_cloud_connectors"`
+	Cred            aws.ConfigAWS `config:"credentials"`
+	AccountType     string        `config:"account_type"`
+	CloudConnectors bool          `config:"supports_cloud_connectors"`
+	// MaxConcurrentAccounts is the number of member accounts of an organization that are fetched at the same time.
+	// Read it with AccountConcurrency: a value below 1 means DefaultAwsMaxConcurrentAccounts.
+	MaxConcurrentAccounts int `config:"max_concurrent_accounts"`
 	CloudConnectorsConfig CloudConnectorsConfig
+}
+
+// DefaultAwsMaxConcurrentAccounts is the number of member accounts of an organization that are fetched
+// at the same time when the configuration does not set it.
+const DefaultAwsMaxConcurrentAccounts = 3
+
+// AccountConcurrency returns the number of member accounts of an organization to fetch at the same time.
+func (c AwsConfig) AccountConcurrency() int {
+	if c.MaxConcurrentAccounts < 1 {
+		return DefaultAwsMaxConcurrentAccounts
+	}
+	return c.MaxConcurrentAccounts
 }
 
 type GcpConfig struct {
@@ -288,8 +304,9 @@ func newCloudConnectorsConfig() CloudConnectorsConfig {
 }
 
 const (
-	CloudbeatGCPListAssetPageSizeEnvVar = "CLOUDBEAT_GCP_LIST_ASSETS_PAGE_SIZE"
-	CloudbeatGCPListAssetTimeoutEnvVar  = "CLOUDBEAT_GCP_LIST_ASSETS_TIMEOUT"
+	CloudbeatGCPListAssetPageSizeEnvVar     = "CLOUDBEAT_GCP_LIST_ASSETS_PAGE_SIZE"
+	CloudbeatGCPListAssetTimeoutEnvVar      = "CLOUDBEAT_GCP_LIST_ASSETS_TIMEOUT"
+	CloudbeatAWSMaxConcurrentAccountsEnvVar = "CLOUDBEAT_AWS_MAX_CONCURRENT_ACCOUNTS"
 )
 
 func overwritesFromEnvVars(c *Config) {
@@ -316,6 +333,18 @@ func overwritesFromEnvVars(c *Config) {
 			c.CloudConfig.Gcp.GcpCallOpt.ListAssetsTimeout = d
 		} else {
 			logErr(CloudbeatGCPListAssetPageSizeEnvVar, v, err)
+		}
+	}
+
+	if v, exists := os.LookupEnv(CloudbeatAWSMaxConcurrentAccountsEnvVar); exists {
+		i, err := strconv.Atoi(v)
+		switch {
+		case err != nil:
+			logErr(CloudbeatAWSMaxConcurrentAccountsEnvVar, v, err)
+		case i < 1:
+			logErr(CloudbeatAWSMaxConcurrentAccountsEnvVar, v, errors.New("value must be 1 or more"))
+		default:
+			c.CloudConfig.Aws.MaxConcurrentAccounts = i
 		}
 	}
 }

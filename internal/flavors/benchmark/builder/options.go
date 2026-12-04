@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/elastic/cloudbeat/internal/dataprovider"
+	"github.com/elastic/cloudbeat/internal/resources/fetching/manager"
 )
 
 type Option func(b *Builder)
@@ -28,6 +29,13 @@ type Option func(b *Builder)
 func WithManagerTimeout(timeout time.Duration) Option {
 	return func(b *Builder) {
 		b.managerTimeout = timeout
+	}
+}
+
+// WithManagerGroups makes the fetchers manager run the fetchers in groups, see manager.WithGroups.
+func WithManagerGroups(groupOf func(key string) string, maxConcurrent int) Option {
+	return func(b *Builder) {
+		b.managerOptions = append(b.managerOptions, manager.WithGroups(groupOf, maxConcurrent))
 	}
 }
 
