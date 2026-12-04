@@ -114,10 +114,10 @@ func TestInitOrgFetchers_FetchesAFewAccountsAtTheSameTime(t *testing.T) {
 	}
 	s := &strategy{
 		logger: logger,
-		cfg: &config.Config{CloudConfig: config.CloudConfig{Aws: config.AwsConfig{
-			AccountType:           config.OrganizationAccount,
+		cfg: &config.Config{CloudConfig: config.CloudConfig{
+			Aws:                   config.AwsConfig{AccountType: config.OrganizationAccount},
 			MaxConcurrentAccounts: accountConcurrency,
-		}}},
+		}},
 	}
 
 	fetchers, err := s.initOrgFetchers(t.Context(), session, statushandler.NOOP{})

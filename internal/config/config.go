@@ -71,28 +71,30 @@ type CloudConfig struct {
 	Aws   AwsConfig   `config:"aws"`
 	Gcp   GcpConfig   `config:"gcp"`
 	Azure AzureConfig `config:"azure"`
+	// MaxConcurrentAccounts is the number of accounts of an organization that are fetched at the same time.
+	// An account is an AWS account, an Azure subscription or a GCP project, and the setting is the same for
+	// every provider. It limits the fetchers that are made for each account of an organization.
+	// Read it with AccountConcurrency: a value below 1 means DefaultMaxConcurrentAccounts.
+	MaxConcurrentAccounts int `config:"max_concurrent_accounts"`
+}
+
+// DefaultMaxConcurrentAccounts is the number of accounts of an organization that are fetched at the same time
+// when the configuration does not set it.
+const DefaultMaxConcurrentAccounts = 3
+
+// AccountConcurrency returns the number of accounts of an organization to fetch at the same time.
+func (c CloudConfig) AccountConcurrency() int {
+	if c.MaxConcurrentAccounts < 1 {
+		return DefaultMaxConcurrentAccounts
+	}
+	return c.MaxConcurrentAccounts
 }
 
 type AwsConfig struct {
-	Cred            aws.ConfigAWS `config:"credentials"`
-	AccountType     string        `config:"account_type"`
-	CloudConnectors bool          `config:"supports_cloud_connectors"`
-	// MaxConcurrentAccounts is the number of member accounts of an organization that are fetched at the same time.
-	// Read it with AccountConcurrency: a value below 1 means DefaultAwsMaxConcurrentAccounts.
-	MaxConcurrentAccounts int `config:"max_concurrent_accounts"`
+	Cred                  aws.ConfigAWS `config:"credentials"`
+	AccountType           string        `config:"account_type"`
+	CloudConnectors       bool          `config:"supports_cloud_connectors"`
 	CloudConnectorsConfig CloudConnectorsConfig
-}
-
-// DefaultAwsMaxConcurrentAccounts is the number of member accounts of an organization that are fetched
-// at the same time when the configuration does not set it.
-const DefaultAwsMaxConcurrentAccounts = 3
-
-// AccountConcurrency returns the number of member accounts of an organization to fetch at the same time.
-func (c AwsConfig) AccountConcurrency() int {
-	if c.MaxConcurrentAccounts < 1 {
-		return DefaultAwsMaxConcurrentAccounts
-	}
-	return c.MaxConcurrentAccounts
 }
 
 type GcpConfig struct {
@@ -304,9 +306,9 @@ func newCloudConnectorsConfig() CloudConnectorsConfig {
 }
 
 const (
-	CloudbeatGCPListAssetPageSizeEnvVar     = "CLOUDBEAT_GCP_LIST_ASSETS_PAGE_SIZE"
-	CloudbeatGCPListAssetTimeoutEnvVar      = "CLOUDBEAT_GCP_LIST_ASSETS_TIMEOUT"
-	CloudbeatAWSMaxConcurrentAccountsEnvVar = "CLOUDBEAT_AWS_MAX_CONCURRENT_ACCOUNTS"
+	CloudbeatGCPListAssetPageSizeEnvVar  = "CLOUDBEAT_GCP_LIST_ASSETS_PAGE_SIZE"
+	CloudbeatGCPListAssetTimeoutEnvVar   = "CLOUDBEAT_GCP_LIST_ASSETS_TIMEOUT"
+	CloudbeatMaxConcurrentAccountsEnvVar = "CLOUDBEAT_MAX_CONCURRENT_ACCOUNTS"
 )
 
 func overwritesFromEnvVars(c *Config) {
@@ -336,15 +338,15 @@ func overwritesFromEnvVars(c *Config) {
 		}
 	}
 
-	if v, exists := os.LookupEnv(CloudbeatAWSMaxConcurrentAccountsEnvVar); exists {
+	if v, exists := os.LookupEnv(CloudbeatMaxConcurrentAccountsEnvVar); exists {
 		i, err := strconv.Atoi(v)
 		switch {
 		case err != nil:
-			logErr(CloudbeatAWSMaxConcurrentAccountsEnvVar, v, err)
+			logErr(CloudbeatMaxConcurrentAccountsEnvVar, v, err)
 		case i < 1:
-			logErr(CloudbeatAWSMaxConcurrentAccountsEnvVar, v, errors.New("value must be 1 or more"))
+			logErr(CloudbeatMaxConcurrentAccountsEnvVar, v, errors.New("value must be 1 or more"))
 		default:
-			c.CloudConfig.Aws.MaxConcurrentAccounts = i
+			c.CloudConfig.MaxConcurrentAccounts = i
 		}
 	}
 }

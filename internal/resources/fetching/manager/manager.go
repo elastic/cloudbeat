@@ -72,13 +72,21 @@ type Manager struct {
 type Option func(m *Manager)
 
 // WithGroups puts the fetchers in groups, where groupOf returns the group of a fetcher from its key.
-// The fetchers of a group start together, and at most maxConcurrent groups run at the same time.
-// The duration limit of a fetcher starts when its group starts.
+// A benchmark that makes fetchers for each account of an organization uses the account as the group.
+// The fetchers of a group start together, and WithMaxConcurrentGroups limits the groups that run at the same
+// time. The duration limit of a fetcher starts when its group starts.
 //
-// Without this option all the fetchers start together.
-func WithGroups(groupOf func(key string) string, maxConcurrent int) Option {
+// Without this option all the fetchers are one group, so they all start together.
+func WithGroups(groupOf func(key string) string) Option {
 	return func(m *Manager) {
 		m.groupOf = groupOf
+	}
+}
+
+// WithMaxConcurrentGroups sets the number of groups of fetchers that run at the same time, see WithGroups.
+// Without this option, or with a number below 1, all the groups run at the same time.
+func WithMaxConcurrentGroups(maxConcurrent int) Option {
+	return func(m *Manager) {
 		m.maxConcurrentGroups = maxConcurrent
 	}
 }
