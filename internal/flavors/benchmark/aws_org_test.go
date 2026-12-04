@@ -132,6 +132,26 @@ func TestAWSOrg_Initialize(t *testing.T) {
 	}
 }
 
+func Test_awsOrgFetcherAccount(t *testing.T) {
+	const accountID = "123456789012"
+	fetchers := []string{
+		fetching.IAMType,
+		fetching.KmsType,
+		fetching.TrailType,
+		fetching.AwsMonitoringType,
+		fetching.EC2NetworkingType,
+		fetching.RdsType,
+		fetching.S3Type,
+	}
+	for _, fetcher := range fetchers {
+		t.Run(fetcher, func(t *testing.T) {
+			key := awsOrgFetcherKey(accountID, fetcher)
+			assert.Equal(t, accountID+"-"+fetcher, key)
+			assert.Equal(t, accountID, awsOrgFetcherAccount(key))
+		})
+	}
+}
+
 func Test_getAwsAccounts(t *testing.T) {
 	tests := []struct {
 		name            string

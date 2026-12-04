@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/elastic/cloudbeat/internal/dataprovider"
+	"github.com/elastic/cloudbeat/internal/resources/fetching/manager"
 )
 
 type Option func(b *Builder)
@@ -28,6 +29,16 @@ type Option func(b *Builder)
 func WithManagerTimeout(timeout time.Duration) Option {
 	return func(b *Builder) {
 		b.managerTimeout = timeout
+	}
+}
+
+// WithAccountFetchers tells the fetchers manager which account each fetcher belongs to, where accountOf returns
+// the account of a fetcher from its key in the registry. A benchmark that makes fetchers for each account of an
+// organization uses it, so that the manager fetches a limited number of accounts at the same time. The limit is
+// the same for every benchmark and comes from the configuration, see Builder.buildBase.
+func WithAccountFetchers(accountOf func(key string) string) Option {
+	return func(b *Builder) {
+		b.managerOptions = append(b.managerOptions, manager.WithGroups(accountOf))
 	}
 }
 
