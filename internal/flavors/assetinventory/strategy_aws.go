@@ -120,7 +120,7 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 	}
 	// The fetcher of each account takes one of these slots while it runs, so that the memory in use does not grow
 	// with the number of accounts in the organization.
-	accountSlots := awsfetcher.NewAccountSlots(s.cfg.CloudConfig.Aws.AccountConcurrency())
+	accountSlots := inventory.NewAccountSlots(s.cfg.CloudConfig.AccountConcurrency())
 	var (
 		fetchers []inventory.AssetFetcher
 		resolved int
@@ -149,14 +149,18 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 			continue
 		}
 		assumedRoleConfig.Region = awslib.BaseRegion(assumedRoleConfig.Region, regions.Included)
-		// The regions of the account are resolved here, once. Its fetchers are made when the account is fetched.
-		fetchers = append(fetchers, awsfetcher.NewAccountFetcher(s.logger, identity, assumedRoleConfig, statusHandler, accountSlots, regions, s.awsFetchersFactory()))
+		// The regions of the account are resolved here, once. Its fetchers are made each time the account is fetched.
+		fetchers = append(fetchers, inventory.NewAccountFetcher(s.logger, identity.Account, accountSlots,
+			func(ctx context.Context) []inventory.AssetFetcher {
+				return s.awsFetchersFactory()(ctx, s.logger, &identity, assumedRoleConfig, statusHandler, regions)
+			}))
 	}
 
 	if resolved > 0 && len(failures) == resolved {
 		return s.noUsableRegionsFetchers(awslib.NoUsableAccountsError(s.cfg.CloudConfig.Aws.Regions, failures), statusHandler), nil
 	}
 	s.logger.Infof("Fetching %d accounts, %d at the same time", len(fetchers), cap(accountSlots))
+
 	return fetchers, nil
 }
 

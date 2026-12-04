@@ -108,7 +108,7 @@ func TestManager_RunsAtMostTheLimitOfGroupsAtTheSameTime(t *testing.T) {
 			active.remove(key)
 			return nil
 		}}
-		m := newTestManager(t, time.Hour, time.Hour, reg, WithGroups(accountOf, 2))
+		m := newTestManager(t, time.Hour, time.Hour, reg, WithGroups(accountOf), WithMaxConcurrentGroups(2))
 
 		done := make(chan struct{})
 		go func() {
@@ -147,7 +147,8 @@ func TestManager_RunsAllTheFetchersTogetherWithoutGroups(t *testing.T) {
 			active.remove(key)
 			return nil
 		}}
-		m := newTestManager(t, time.Hour, time.Hour, reg)
+		// The limit has no effect when the fetchers are not in groups.
+		m := newTestManager(t, time.Hour, time.Hour, reg, WithMaxConcurrentGroups(1))
 
 		done := make(chan struct{})
 		go func() {
@@ -183,7 +184,7 @@ func TestManager_FetcherTimeoutStartsWhenItsGroupStarts(t *testing.T) {
 				}
 			},
 		}
-		m := newTestManager(t, time.Hour, timeout, reg, WithGroups(accountOf, 1))
+		m := newTestManager(t, time.Hour, timeout, reg, WithGroups(accountOf), WithMaxConcurrentGroups(1))
 
 		start := time.Now()
 		m.fetchIteration(t.Context())
@@ -206,7 +207,7 @@ func TestManager_DoesNotStartGroupsWhenContextIsDone(t *testing.T) {
 				return ctx.Err()
 			},
 		}
-		m := newTestManager(t, time.Hour, time.Hour, reg, WithGroups(accountOf, 1))
+		m := newTestManager(t, time.Hour, time.Hour, reg, WithGroups(accountOf), WithMaxConcurrentGroups(1))
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
