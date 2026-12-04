@@ -48,6 +48,7 @@ type Benchmark interface {
 
 type Builder struct {
 	managerTimeout time.Duration
+	managerOptions []manager.Option
 	idp            dataprovider.IdProvider
 	bdp            dataprovider.CommonDataProvider
 }
@@ -55,6 +56,7 @@ type Builder struct {
 func New(options ...Option) *Builder {
 	b := &Builder{
 		managerTimeout: defaultManagerTimeout,
+		managerOptions: nil,
 		idp:            &idProvider{},
 		bdp:            &dataProvider{},
 	}
@@ -69,7 +71,7 @@ func (b *Builder) Build(ctx context.Context, log *clog.Logger, cfg *config.Confi
 }
 
 func (b *Builder) buildBase(ctx context.Context, log *clog.Logger, cfg *config.Config, resourceCh chan fetching.ResourceInfo, reg registry.Registry, statusHandler statushandler.StatusHandlerAPI) (*basebenchmark, error) {
-	manager, err := manager.NewManager(ctx, log, cfg.Period, b.managerTimeout, reg, statusHandler)
+	manager, err := manager.NewManager(ctx, log, cfg.Period, b.managerTimeout, reg, statusHandler, b.managerOptions...)
 	if err != nil {
 		return nil, err
 	}

@@ -21,6 +21,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +38,7 @@ import (
 
 	"github.com/elastic/cloudbeat/internal/config"
 	"github.com/elastic/cloudbeat/internal/dataprovider/providers/cloud"
+	"github.com/elastic/cloudbeat/internal/inventory"
 	"github.com/elastic/cloudbeat/internal/resources/providers/awslib"
 	"github.com/elastic/cloudbeat/internal/resources/utils/pointers"
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
@@ -83,10 +86,85 @@ func TestInitOrgFetchers_AssumeRoleARNs(t *testing.T) {
 
 			fetchers, err := s.initOrgFetchers(t.Context(), session, statushandler.NewMockStatusHandlerAPI(t))
 			require.NoError(t, err)
-			assert.NotEmpty(t, fetchers)
+			assert.Len(t, fetchers, 2, "one fetcher for each account")
 			assert.Equal(t, tt.wantRoleARNs, gotRoleARNs)
 		})
 	}
+}
+
+// TestInitOrgFetchers_FetchesAFewAccountsAtTheSameTime runs the fetchers of an organization as the asset inventory
+// does, with the fetchers and providers that cloudbeat runs. The calls to AWS fail (see fakeOrgAWSConfig), so the
+// test does not check the assets: it checks that each account is fetched once and how many are fetched together.
+func TestInitOrgFetchers_FetchesAFewAccountsAtTheSameTime(t *testing.T) {
+	const (
+		accounts           = 50
+		accountConcurrency = 4
+	)
+
+	accountIDs := make([]string, 0, accounts)
+	for i := range accounts {
+		accountIDs = append(accountIDs, fmt.Sprintf("%012d", i+1))
+	}
+
+	logger, logs := testhelper.NewObserverLogger(t)
+	var roleARNs []string
+	session := &awsSession{
+		config:   fakeOrgAWSConfig("aws", accountIDs, &roleARNs),
+		identity: &cloud.Identity{Account: accountIDs[0], Partition: "aws"},
+	}
+	s := &strategy{
+		logger: logger,
+		cfg: &config.Config{CloudConfig: config.CloudConfig{Aws: config.AwsConfig{
+			AccountType:           config.OrganizationAccount,
+			MaxConcurrentAccounts: accountConcurrency,
+		}}},
+	}
+
+	fetchers, err := s.initOrgFetchers(t.Context(), session, statushandler.NOOP{})
+	require.NoError(t, err)
+	require.Len(t, fetchers, accounts, "one fetcher for each account")
+
+	// Start all the fetchers together, as the asset inventory does.
+	assetCh := make(chan inventory.AssetEvent)
+	var wg sync.WaitGroup
+	for _, fetcher := range fetchers {
+		wg.Go(func() {
+			fetcher.Fetch(t.Context(), assetCh)
+		})
+	}
+	go func() {
+		wg.Wait()
+		close(assetCh)
+	}()
+	for range assetCh {
+		// Read the assets until all the fetchers finish.
+	}
+
+	var inFlight, maxInFlight int
+	started := make(map[string]int)
+	finished := make(map[string]int)
+	for _, entry := range logs.All() {
+		message, isAccount := strings.CutPrefix(entry.Message, "Fetching account ")
+		if !isAccount {
+			continue
+		}
+		if account, _, isFinished := strings.Cut(message, " - Finished"); isFinished {
+			finished[account]++
+			inFlight--
+			continue
+		}
+		started[message]++
+		inFlight++
+		maxInFlight = max(maxInFlight, inFlight)
+	}
+
+	wantOnce := make(map[string]int, accounts)
+	for _, id := range accountIDs {
+		wantOnce[id] = 1
+	}
+	assert.Equal(t, wantOnce, started, "every account is fetched once")
+	assert.Equal(t, wantOnce, finished, "the fetch of every account finishes")
+	assert.LessOrEqual(t, maxInFlight, accountConcurrency, "accounts fetched at the same time")
 }
 
 type fakeInputKey struct{}
