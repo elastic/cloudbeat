@@ -21,12 +21,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/elastic/beats/v7/x-pack/libbeat/common/identityfederation"
 	"golang.org/x/oauth2/google"
+	"golang.org/x/oauth2/google/externalaccount"
 	"google.golang.org/api/option"
 
 	"github.com/elastic/cloudbeat/internal/config"
+	"github.com/elastic/cloudbeat/internal/infra/clog"
+)
+
+const (
+	wiiGCPTokenURL         = "https://sts.googleapis.com/v1/token"                                  //nolint:gosec // not a credential, it's a public API endpoint
+	wiiGCPImpersonationURL = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" //nolint:gosec // not a credential, it's a public API endpoint
+	wiiGCPSubjectTokenType = "urn:ietf:params:oauth:token-type:jwt"                                 //nolint:gosec // not a credential, it's an IETF token type identifier
+	wiiGCPScope            = "https://www.googleapis.com/auth/cloud-platform"
 )
 
 // GCPIdentityFederationParams holds GCP-specific parameters for the Identity Federation auth flow.
@@ -43,15 +53,23 @@ func (p *GoogleAuthProvider) FindDefaultCredentials(ctx context.Context) (*googl
 	return google.FindDefaultCredentials(ctx)
 }
 
-// FindIdentityFederationCredentials creates GCP client options using AWS Workload Identity Federation
+// FindIdentityFederationCredentials creates GCP client options using Workload Identity Federation
 // with direct service account impersonation.
+// The agentless controller selects the authentication flow through the environment:
+//   - Workload Identity (WORKLOAD_IDENTITY_ISSUER_URL): a token from the Elastic workload identity
+//     issuer is exchanged with GCP directly. See findWIICredentials.
+//   - Otherwise the exchange goes through the Elastic AWS role:
+//     1. Reads JWT from file (ccConfig.JWTFilePath)
+//     2. Assumes Elastic's AWS role using AssumeRoleWithWebIdentity
+//     3. Uses AWS credentials for GCP Workload Identity Federation token exchange
+//     4. Impersonates the target service account in the customer's GCP project
 //
-// The authentication flow:
-// 1. Reads JWT from file (ccConfig.JWTFilePath)
-// 2. Assumes Elastic's AWS role using AssumeRoleWithWebIdentity
-// 3. Uses AWS credentials for GCP Workload Identity Federation token exchange
-// 4. Impersonates the target service account in the customer's GCP project
+// Workload Identity is checked first, the same order the AWS and Azure flows use.
 func (p *GoogleAuthProvider) FindIdentityFederationCredentials(ctx context.Context, ccConfig config.CloudConnectorsConfig, params GCPIdentityFederationParams) ([]option.ClientOption, error) {
+	if issuerURL := os.Getenv(identityfederation.WIIIssuerURLEnvVar); issuerURL != "" {
+		return findWIICredentials(ctx, issuerURL, params)
+	}
+
 	if ccConfig.JWTFilePath == "" {
 		return nil, errors.New("identity federation config JWTFilePath is required")
 	}
@@ -80,4 +98,69 @@ func (p *GoogleAuthProvider) FindIdentityFederationCredentials(ctx context.Conte
 	}
 
 	return []option.ClientOption{option.WithTokenSource(tokenSource)}, nil
+}
+
+// findWIICredentials creates GCP client options that exchange a token from the Elastic workload
+// identity issuer with GCP directly. There is no Elastic AWS role and no identity federation ID in
+// this flow: an OIDC provider in the customer's workload identity pool trusts the issuer of the
+// organization and binds the token subject to one deployment or project.
+//
+// The authentication flow:
+// 1. Gets a JWT from the issuer over mTLS, with the client certificate the agentless controller mounts
+// 2. Exchanges the JWT at GCP STS for a federated access token
+// 3. Impersonates the target service account in the customer's GCP project
+//
+// params.Audience is the resource name of the pool provider. It is both the audience of the token
+// exchange and the audience of the JWT.
+func findWIICredentials(ctx context.Context, issuerURL string, params GCPIdentityFederationParams) ([]option.ClientOption, error) {
+	certFile := os.Getenv(identityfederation.WIISSLCertFileEnvVar)
+	keyFile := os.Getenv(identityfederation.WIISSLKeyFileEnvVar)
+	if certFile == "" || keyFile == "" {
+		return nil, fmt.Errorf(
+			"%s and %s must be set when %s is configured",
+			identityfederation.WIISSLCertFileEnvVar,
+			identityfederation.WIISSLKeyFileEnvVar,
+			identityfederation.WIIIssuerURLEnvVar,
+		)
+	}
+	if params.Audience == "" {
+		return nil, errors.New("identity federation config Audience is required")
+	}
+
+	wiiTokenSource, err := identityfederation.NewWIITokenSource(issuerURL, certFile, keyFile, params.Audience, clog.NewLogger("gcp").Logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure the workload identity token source: %w", err)
+	}
+
+	extCfg := externalaccount.Config{
+		Audience:             params.Audience,
+		SubjectTokenType:     wiiGCPSubjectTokenType,
+		TokenURL:             wiiGCPTokenURL,
+		Scopes:               []string{wiiGCPScope},
+		SubjectTokenSupplier: wiiSubjectTokenSupplier{tokenSource: wiiTokenSource},
+	}
+	if params.ServiceAccountEmail != "" {
+		extCfg.ServiceAccountImpersonationURL = wiiGCPImpersonationURL + params.ServiceAccountEmail + ":generateAccessToken"
+	}
+
+	tokenSource, err := externalaccount.NewTokenSource(ctx, extCfg)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create external account token source: %w", err)
+	}
+
+	return []option.ClientOption{option.WithTokenSource(tokenSource)}, nil
+}
+
+// wiiSubjectTokenSupplier gives the external account token source the JWT of the workload identity issuer.
+// The external account token source does not cache the JWT; the WIITokenSource does.
+type wiiSubjectTokenSupplier struct {
+	tokenSource *identityfederation.WIITokenSource
+}
+
+func (s wiiSubjectTokenSupplier) SubjectToken(_ context.Context, _ externalaccount.SupplierOptions) (string, error) {
+	token, err := s.tokenSource.GetIdentityToken()
+	if err != nil {
+		return "", fmt.Errorf("failed to get the workload identity token: %w", err)
+	}
+	return string(token), nil
 }
