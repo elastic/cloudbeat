@@ -166,6 +166,53 @@ func TestAWS_Initialize(t *testing.T) {
 			},
 		},
 		{
+			name: "cloud connectors workload identity",
+			envsVars: map[string]string{
+				identityfederation.WIIIssuerURLEnvVar:   "https://workload-identity-issuer.example",
+				identityfederation.WIISSLCertFileEnvVar: "/abc.crt",
+				identityfederation.WIISSLKeyFileEnvVar:  "/abc.key",
+			},
+			cfg: config.Config{
+				Benchmark: "cis_aws",
+				CloudConfig: config.CloudConfig{
+					Aws: config.AwsConfig{
+						AccountType: config.SingleAccount,
+						Cred: libbeataws.ConfigAWS{
+							RoleArn: "arn:aws:iam::111111111111:role/remoterole",
+						},
+						CloudConnectors: true,
+					},
+				},
+			},
+			identityProvider: func() awslib.IdentityProviderGetter {
+				cfgMatcher := mock.MatchedBy(func(cfg aws.Config) bool {
+					c, is := cfg.Credentials.(*aws.CredentialsCache)
+					if !is {
+						return false
+					}
+					return c.IsCredentialsProvider(&stscreds.WebIdentityRoleProvider{})
+				})
+				identityProvider := &awslib.MockIdentityProviderGetter{}
+				identityProvider.EXPECT().GetIdentity(mock.Anything, cfgMatcher).Return(
+					&cloud.Identity{
+						Account: "test-account",
+					},
+					nil,
+				)
+
+				return identityProvider
+			}(),
+			want: []string{
+				fetching.IAMType,
+				fetching.KmsType,
+				fetching.TrailType,
+				fetching.AwsMonitoringType,
+				fetching.EC2NetworkingType,
+				fetching.RdsType,
+				fetching.S3Type,
+			},
+		},
+		{
 			name: "no credential cache in non cloud connectors setup",
 			cfg: config.Config{
 				Benchmark: "cis_aws",
