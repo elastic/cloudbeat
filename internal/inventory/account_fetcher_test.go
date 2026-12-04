@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-package awsfetcher
+package inventory
 
 import (
 	"context"
@@ -25,20 +25,14 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
-	"github.com/elastic/cloudbeat/internal/dataprovider/providers/cloud"
-	"github.com/elastic/cloudbeat/internal/infra/clog"
-	"github.com/elastic/cloudbeat/internal/inventory"
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
-	"github.com/elastic/cloudbeat/internal/statushandler"
 )
 
-type fetcherFunc func(ctx context.Context, assetChannel chan<- inventory.AssetEvent)
+type fetcherFunc func(ctx context.Context, assetChannel chan<- AssetEvent)
 
-func (f fetcherFunc) Fetch(ctx context.Context, assetChannel chan<- inventory.AssetEvent) {
+func (f fetcherFunc) Fetch(ctx context.Context, assetChannel chan<- AssetEvent) {
 	f(ctx, assetChannel)
 }
 
@@ -50,20 +44,6 @@ func storeMax(v *atomic.Int64, n int64) {
 			return
 		}
 	}
-}
-
-func newTestAccountFetcher(t *testing.T, account string, slots AccountSlots, factory fetchersFactory) *accountFetcher {
-	t.Helper()
-	fetcher, ok := NewAccountFetcher(
-		testhelper.NewLogger(t),
-		cloud.Identity{Account: account},
-		aws.Config{Region: "region-of-" + account},
-		statushandler.NewMockStatusHandlerAPI(t),
-		slots,
-	).(*accountFetcher)
-	require.True(t, ok)
-	fetcher.newFetchers = factory
-	return fetcher
 }
 
 func TestNewAccountSlots(t *testing.T) {
@@ -86,17 +66,17 @@ func TestAccountFetcher_FetchesAtMostTheSlotsAtTheSameTime(t *testing.T) {
 
 		var wg sync.WaitGroup
 		for i := range accounts {
-			fetcher := newTestAccountFetcher(t, fmt.Sprint(i), slots,
-				func(context.Context, *clog.Logger, *cloud.Identity, aws.Config, statushandler.StatusHandlerAPI) []inventory.AssetFetcher {
+			fetcher := NewAccountFetcher(testhelper.NewLogger(t), fmt.Sprint(i), slots,
+				func(context.Context) []AssetFetcher {
 					built.Add(1)
-					return []inventory.AssetFetcher{fetcherFunc(func(context.Context, chan<- inventory.AssetEvent) {
+					return []AssetFetcher{fetcherFunc(func(context.Context, chan<- AssetEvent) {
 						storeMax(&maxRunning, running.Add(1))
 						<-release
 						running.Add(-1)
 					})}
 				})
 			wg.Go(func() {
-				fetcher.Fetch(t.Context(), make(chan inventory.AssetEvent))
+				fetcher.Fetch(t.Context(), make(chan AssetEvent))
 			})
 		}
 
@@ -121,21 +101,18 @@ func TestAccountFetcher_FetchesAtMostTheSlotsAtTheSameTime(t *testing.T) {
 }
 
 func TestAccountFetcher_FetchesAllTheFetchersOfTheAccount(t *testing.T) {
-	var gotAccount, gotRegion string
 	slots := NewAccountSlots(1)
-	fetcher := newTestAccountFetcher(t, "123456789012", slots,
-		func(_ context.Context, _ *clog.Logger, identity *cloud.Identity, cfg aws.Config, _ statushandler.StatusHandlerAPI) []inventory.AssetFetcher {
-			gotAccount = identity.Account
-			gotRegion = cfg.Region
-			assetFetcher := func(id string) inventory.AssetFetcher {
-				return fetcherFunc(func(_ context.Context, assetChannel chan<- inventory.AssetEvent) {
-					assetChannel <- inventory.NewAssetEvent(inventory.AssetClassificationAwsEc2Instance, id, id)
+	fetcher := NewAccountFetcher(testhelper.NewLogger(t), "account-1", slots,
+		func(context.Context) []AssetFetcher {
+			assetFetcher := func(id string) AssetFetcher {
+				return fetcherFunc(func(_ context.Context, assetChannel chan<- AssetEvent) {
+					assetChannel <- NewAssetEvent(AssetClassification{Category: CategoryInfrastructure, Type: "Virtual Machine"}, id, id)
 				})
 			}
-			return []inventory.AssetFetcher{assetFetcher("first"), assetFetcher("second"), assetFetcher("third")}
+			return []AssetFetcher{assetFetcher("first"), assetFetcher("second"), assetFetcher("third")}
 		})
 
-	assetCh := make(chan inventory.AssetEvent)
+	assetCh := make(chan AssetEvent)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -149,8 +126,6 @@ func TestAccountFetcher_FetchesAllTheFetchersOfTheAccount(t *testing.T) {
 	<-done
 
 	assert.ElementsMatch(t, []string{"first", "second", "third"}, gotIDs)
-	assert.Equal(t, "123456789012", gotAccount)
-	assert.Equal(t, "region-of-123456789012", gotRegion)
 	assert.Empty(t, slots, "the slot is free after the account is fetched")
 }
 
@@ -158,15 +133,15 @@ func TestAccountFetcher_DoesNotFetchWhenContextIsDoneBeforeItHasASlot(t *testing
 	slots := NewAccountSlots(1)
 	slots <- struct{}{} // another account has the only slot
 
-	fetcher := newTestAccountFetcher(t, "123456789012", slots,
-		func(context.Context, *clog.Logger, *cloud.Identity, aws.Config, statushandler.StatusHandlerAPI) []inventory.AssetFetcher {
+	fetcher := NewAccountFetcher(testhelper.NewLogger(t), "account-1", slots,
+		func(context.Context) []AssetFetcher {
 			t.Error("the fetchers of the account must not be made")
 			return nil
 		})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	fetcher.Fetch(ctx, make(chan inventory.AssetEvent))
+	fetcher.Fetch(ctx, make(chan AssetEvent))
 
 	assert.Len(t, slots, 1, "the slot of the other account is still taken")
 }

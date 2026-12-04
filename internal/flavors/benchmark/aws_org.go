@@ -68,14 +68,13 @@ func (a *AWSOrg) NewBenchmark(ctx context.Context, log *clog.Logger, cfg *config
 		return nil, err
 	}
 
-	accountConcurrency := cfg.CloudConfig.Aws.AccountConcurrency()
-	log.Infof("Fetching %d accounts at the same time", accountConcurrency)
+	log.Infof("Fetching %d accounts at the same time", cfg.CloudConfig.AccountConcurrency())
 
 	return builder.New(
 		builder.WithBenchmarkDataProvider(bdp),
-		// The fetchers of an account are a group, so that the memory in use does not grow with the number of
-		// accounts in the organization.
-		builder.WithManagerGroups(awsOrgFetcherAccount, accountConcurrency),
+		// There are fetchers for each account, so the manager fetches a limited number of accounts at the same
+		// time and the memory in use does not grow with the number of accounts in the organization.
+		builder.WithAccountFetchers(awsOrgFetcherAccount),
 	).Build(ctx, log, cfg, resourceCh, reg, a.StatusHandler)
 }
 
