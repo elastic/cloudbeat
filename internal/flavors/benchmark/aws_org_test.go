@@ -22,7 +22,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +35,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	ststypes "github.com/aws/aws-sdk-go-v2/service/sts/types"
 	"github.com/aws/smithy-go/middleware"
+	libbeataws "github.com/elastic/beats/v7/x-pack/libbeat/common/aws"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -39,7 +44,10 @@ import (
 
 	"github.com/elastic/cloudbeat/internal/config"
 	"github.com/elastic/cloudbeat/internal/dataprovider/providers/cloud"
+	"github.com/elastic/cloudbeat/internal/infra/clog"
 	"github.com/elastic/cloudbeat/internal/resources/fetching"
+	"github.com/elastic/cloudbeat/internal/resources/fetching/preset"
+	"github.com/elastic/cloudbeat/internal/resources/fetching/registry"
 	"github.com/elastic/cloudbeat/internal/resources/providers/awslib"
 	"github.com/elastic/cloudbeat/internal/resources/providers/awslib/iam"
 	"github.com/elastic/cloudbeat/internal/resources/utils/pointers"
@@ -127,6 +135,8 @@ func TestAWSOrg_Initialize(t *testing.T) {
 				StatusHandler:     statushandler.NewMockStatusHandlerAPI(t),
 				AWSCredsValidator: awslib.CredentialsValidatorNOOP,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
+				RegionResolver:    nil,
+				newOrgFetchers:    nil,
 			}, &tt.cfg, tt.wantErr, tt.want)
 		})
 	}
@@ -182,6 +192,8 @@ func Test_getAwsAccounts(t *testing.T) {
 				StatusHandler:     statushandler.NewMockStatusHandlerAPI(t),
 				AWSCredsValidator: awslib.CredentialsValidatorNOOP,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
+				RegionResolver:    nil,
+				newOrgFetchers:    nil,
 			}
 			log := testhelper.NewLogger(t)
 			got, err := a.getAwsAccounts(t.Context(), log, aws.Config{}, &tt.rootIdentity)
@@ -250,6 +262,8 @@ func Test_getAwsAccounts_Partition(t *testing.T) {
 				StatusHandler:     statushandler.NewMockStatusHandlerAPI(t),
 				AWSCredsValidator: awslib.CredentialsValidatorNOOP,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
+				RegionResolver:    nil,
+				newOrgFetchers:    nil,
 			}
 			rootIdentity := cloud.Identity{Account: "123"}
 			recorder := &assumeRoleRecorder{mu: sync.Mutex{}, arns: nil}
@@ -305,6 +319,8 @@ func Test_cloudbeatRootRoleARN(t *testing.T) {
 				StatusHandler:     nil,
 				AWSCredsValidator: nil,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
+				RegionResolver:    nil,
+				newOrgFetchers:    nil,
 			}
 			got := a.cloudbeatRootRoleARN(sts.GetCallerIdentityOutput{
 				Account: pointers.Ref("111122223333"),
@@ -424,6 +440,8 @@ func Test_pickManagementAccountRole(t *testing.T) {
 				StatusHandler:     statushandler.NewMockStatusHandlerAPI(t),
 				AWSCredsValidator: awslib.CredentialsValidatorNOOP,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
+				RegionResolver:    nil,
+				newOrgFetchers:    nil,
 			}
 
 			// set up log capture
@@ -595,4 +613,237 @@ func mockIdentityProviderAlreadyCloudbeatRoot() awslib.IdentityProviderGetter {
 		Return(&cloud.Identity{Account: account}, nil)
 
 	return identityProvider
+}
+
+// orgFetchersCall records one call of the organization fetcher factory.
+type orgFetchersCall struct {
+	accounts []preset.AwsAccount
+	regions  []string
+}
+
+type orgRegionsTest struct {
+	org     *AWSOrg
+	calls   []orgFetchersCall
+	lookups atomic.Int32
+}
+
+// newOrgRegionsTest returns an AWSOrg with two member accounts whose configs
+// start in us-east-1, a resolver whose lookup returns enabled, and a fetcher
+// factory that records its arguments.
+func newOrgRegionsTest(t *testing.T, statusHandler statushandler.StatusHandlerAPI, enabled ...string) *orgRegionsTest {
+	t.Helper()
+	// A successful lookup seeds the process-global all-region cache.
+	t.Cleanup(awslib.ClearAllRegionCache)
+	ot := &orgRegionsTest{org: nil, calls: nil, lookups: atomic.Int32{}}
+	ot.org = &AWSOrg{
+		IAMProvider:       getMockIAMRoleGetter(nil),
+		IdentityProvider:  mockAwsIdentityProviderWithCallerIdentityCall(nil),
+		AccountProvider:   mockAccountProvider(nil),
+		StatusHandler:     statusHandler,
+		AWSCredsValidator: awslib.CredentialsValidatorNOOP,
+		RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
+		RegionResolver: awslib.NewRegionResolverWithLookup(func(context.Context, aws.Config) ([]string, error) {
+			ot.lookups.Add(1)
+			return enabled, nil
+		}),
+		newOrgFetchers: func(_ context.Context, _ *clog.Logger, _ chan fetching.ResourceInfo, accounts []preset.AwsAccount, _ map[string]registry.FetchersMap, _ statushandler.StatusHandlerAPI, regions []string) map[string]registry.FetchersMap {
+			ot.calls = append(ot.calls, orgFetchersCall{accounts: accounts, regions: regions})
+			return map[string]registry.FetchersMap{}
+		},
+	}
+	return ot
+}
+
+// run initializes the benchmark and runs the account loop for the given
+// number of cycles.
+func (ot *orgRegionsTest) run(t *testing.T, regions []string, cycles int) {
+	t.Helper()
+	cfg := regionsTestConfig(regions)
+	cfg.CloudConfig.Aws.AccountType = config.OrganizationAccount
+
+	reg, _, _, err := ot.org.initialize(t.Context(), testhelper.NewLogger(t), cfg, make(chan fetching.ResourceInfo))
+	require.NoError(t, err)
+	defer reg.Stop()
+	for range cycles {
+		reg.Update(t.Context())
+	}
+}
+
+func TestAWSOrg_Initialize_AppliesConfiguredRegions(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t), "eu-west-1", "us-east-1")
+	ot.run(t, []string{"eu-west-1"}, 2)
+
+	require.Len(t, ot.calls, 2)
+	for _, call := range ot.calls {
+		assert.Equal(t, []string{"eu-west-1"}, call.regions)
+		require.Len(t, call.accounts, 2)
+		for _, account := range call.accounts {
+			assert.Equal(t, "eu-west-1", account.Config.Region, "account %s", account.Identity.Account)
+		}
+	}
+	assert.Equal(t, int32(1), ot.lookups.Load(), "the enabled regions are looked up once in total")
+}
+
+func TestAWSOrg_Initialize_NoUsableRegionsIsDegraded(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	statusHandler := statushandler.NewMockStatusHandlerAPI(t)
+	statusHandler.EXPECT().
+		Degraded(mock.MatchedBy(func(message string) bool { return strings.Contains(message, "xx-fake-1") })).
+		Return().
+		Times(2)
+
+	ot := newOrgRegionsTest(t, statusHandler, "eu-west-1")
+	ot.run(t, []string{"xx-fake-1"}, 2)
+
+	assert.Empty(t, ot.calls, "fetchers must not be built when no configured region is usable")
+}
+
+func TestAWSOrg_Initialize_NoConfiguredRegions(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t), "eu-west-1", "us-east-1")
+	ot.run(t, nil, 1)
+
+	require.Len(t, ot.calls, 1)
+	assert.Nil(t, ot.calls[0].regions)
+	require.Len(t, ot.calls[0].accounts, 2)
+	for _, account := range ot.calls[0].accounts {
+		assert.Equal(t, "us-east-1", account.Config.Region, "account %s", account.Identity.Account)
+	}
+	assert.Equal(t, int32(0), ot.lookups.Load())
+}
+
+func TestAWSOrg_regionLookupAccount(t *testing.T) {
+	const management = "111"
+	account := func(id string) preset.AwsAccount {
+		// AppID tells the configs apart in the assertion.
+		return preset.AwsAccount{
+			Identity: cloud.Identity{Account: id},
+			Config:   aws.Config{Region: "us-east-1", AppID: "config-of-" + id},
+		}
+	}
+
+	tests := []struct {
+		name     string
+		accounts []preset.AwsAccount
+		want     string
+	}{
+		{
+			name:     "management account first",
+			accounts: []preset.AwsAccount{account(management), account("222"), account("333")},
+			want:     "222",
+		},
+		{
+			name:     "management account last",
+			accounts: []preset.AwsAccount{account("222"), account("333"), account(management)},
+			want:     "222",
+		},
+		{
+			name:     "only the management account",
+			accounts: []preset.AwsAccount{account(management)},
+			want:     management,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(awslib.ClearAllRegionCache)
+			got := regionLookupAccount(tt.accounts, management)
+			assert.Equal(t, tt.want, got.Identity.Account)
+
+			// The resolver looks up the enabled regions with the chosen account's config.
+			var lookedUpWith []string
+			resolver := awslib.NewRegionResolverWithLookup(func(_ context.Context, cfg aws.Config) ([]string, error) {
+				lookedUpWith = append(lookedUpWith, cfg.AppID)
+				return []string{"eu-west-1"}, nil
+			})
+			_, err := resolver.Resolve(t.Context(), got.Config, []string{"eu-west-1"}, testhelper.NewLogger(t))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"config-of-" + tt.want}, lookedUpWith)
+		})
+	}
+}
+
+func TestAWSOrg_Initialize_NoUsableRegionsWithoutStatusHandler(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	ot := newOrgRegionsTest(t, nil, "eu-west-1")
+	ot.run(t, []string{"xx-fake-1"}, 1)
+
+	assert.Empty(t, ot.calls, "fetchers must not be built when no configured region is usable")
+}
+
+// fakeIAMGetRole serves IAM GetRole for any role name, with no tags, so the
+// management account is scanned with the cloudbeat-root role.
+func fakeIAMGetRole(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil || r.Form.Get("Action") != "GetRole" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = fmt.Fprintf(w, `<GetRoleResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/">
+  <GetRoleResult>
+    <Role>
+      <Path>/</Path>
+      <RoleName>%[1]s</RoleName>
+      <RoleId>AROATEST</RoleId>
+      <Arn>arn:aws:iam::000000000000:role/%[1]s</Arn>
+      <CreateDate>2024-01-01T00:00:00Z</CreateDate>
+    </Role>
+  </GetRoleResult>
+  <ResponseMetadata><RequestId>test</RequestId></ResponseMetadata>
+</GetRoleResponse>`, r.Form.Get("RoleName"))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestAWSOrg_Initialize_LooksUpRegionsWithMemberAccount(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+	// The management account's config is the cloudbeat-root config, built from
+	// these credentials; its role is read from the fake IAM endpoint.
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIATEST")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_CONFIG_FILE", t.TempDir()+"/config")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", t.TempDir()+"/credentials")
+	t.Setenv("AWS_ENDPOINT_URL_IAM", fakeIAMGetRole(t).URL)
+
+	var lookedUpWith []aws.CredentialsProvider
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t))
+	ot.org.IdentityProvider = mockIdentityProviderAlreadyCloudbeatRoot()
+	// The management account comes first, so the first account is not the
+	// member account the regions must be looked up with.
+	ot.org.AccountProvider = mockAccountProviderWithIdentities([]cloud.Identity{
+		{Account: "test-account", AccountAlias: "management"},
+		{Account: "456", AccountAlias: "member"},
+	})
+	ot.org.RegionResolver = awslib.NewRegionResolverWithLookup(func(_ context.Context, cfg aws.Config) ([]string, error) {
+		lookedUpWith = append(lookedUpWith, cfg.Credentials)
+		return []string{"eu-west-1", "us-east-1"}, nil
+	})
+
+	cfg := regionsTestConfig([]string{"eu-west-1"})
+	cfg.CloudConfig.Aws.Cred = libbeataws.ConfigAWS{DefaultRegion: "us-east-1"}
+	cfg.CloudConfig.Aws.AccountType = config.OrganizationAccount
+	reg, _, _, err := ot.org.initialize(t.Context(), testhelper.NewLogger(t), cfg, make(chan fetching.ResourceInfo))
+	require.NoError(t, err)
+	defer reg.Stop()
+	reg.Update(t.Context())
+
+	require.Len(t, ot.calls, 1)
+	credentials := map[string]aws.CredentialsProvider{}
+	for _, account := range ot.calls[0].accounts {
+		credentials[account.Identity.Account] = account.Config.Credentials
+	}
+	require.Len(t, credentials, 2, "both accounts are scanned")
+	require.NotSame(t, credentials["test-account"], credentials["456"], "the accounts have distinguishable configs")
+
+	require.Len(t, lookedUpWith, 1)
+	assert.Same(t, credentials["456"], lookedUpWith[0], "the regions are looked up with the member account's config")
 }

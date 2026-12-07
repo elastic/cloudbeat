@@ -21,6 +21,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,10 +34,13 @@ import (
 	ststypes "github.com/aws/aws-sdk-go-v2/service/sts/types"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elastic/cloudbeat/internal/config"
 	"github.com/elastic/cloudbeat/internal/dataprovider/providers/cloud"
+	"github.com/elastic/cloudbeat/internal/infra/clog"
+	"github.com/elastic/cloudbeat/internal/inventory"
 	"github.com/elastic/cloudbeat/internal/resources/providers/awslib"
 	"github.com/elastic/cloudbeat/internal/resources/utils/pointers"
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
@@ -139,4 +144,164 @@ func fakeOrgAWSConfig(partition string, accounts []string, roleARNs *[]string) a
 			},
 		},
 	}
+}
+
+// awsFetchersCall records one call of the AWS fetcher factory.
+type awsFetchersCall struct {
+	identity *cloud.Identity
+	cfg      awssdk.Config
+	regions  []string
+}
+
+type regionsTest struct {
+	strategy *strategy
+	calls    []awsFetchersCall
+	lookups  atomic.Int32
+}
+
+// newRegionsTest returns a strategy configured with the given regions, a
+// resolver whose lookup returns enabled, and a fetcher factory that records
+// its arguments.
+func newRegionsTest(t *testing.T, accountType string, regions []string, enabled ...string) *regionsTest {
+	t.Helper()
+	// A successful lookup seeds the process-global all-region cache.
+	t.Cleanup(awslib.ClearAllRegionCache)
+	rt := &regionsTest{}
+	rt.strategy = &strategy{
+		logger: testhelper.NewLogger(t),
+		cfg: &config.Config{CloudConfig: config.CloudConfig{Aws: config.AwsConfig{
+			AccountType: accountType,
+			Regions:     regions,
+		}}},
+		regionResolver: awslib.NewRegionResolverWithLookup(func(context.Context, awssdk.Config) ([]string, error) {
+			rt.lookups.Add(1)
+			return enabled, nil
+		}),
+		newAWSFetchers: func(_ context.Context, _ *clog.Logger, identity *cloud.Identity, cfg awssdk.Config, _ statushandler.StatusHandlerAPI, regions []string) []inventory.AssetFetcher {
+			rt.calls = append(rt.calls, awsFetchersCall{identity: identity, cfg: cfg, regions: regions})
+			return []inventory.AssetFetcher{}
+		},
+	}
+	return rt
+}
+
+// runCycles runs every fetcher the given number of times, as the inventory
+// does once per period.
+func runCycles(ctx context.Context, fetchers []inventory.AssetFetcher, cycles int) {
+	ch := make(chan inventory.AssetEvent)
+	defer close(ch)
+	go func() {
+		for range ch { // drain
+		}
+	}()
+	for range cycles {
+		for _, f := range fetchers {
+			f.Fetch(ctx, ch)
+		}
+	}
+}
+
+func singleAccountSession() *awsSession {
+	return &awsSession{
+		config:   awssdk.Config{Region: "us-east-1"},
+		identity: &cloud.Identity{Account: "111", Partition: "aws"},
+	}
+}
+
+// expectDegradedNaming makes the status handler expect times degraded reports
+// that name region.
+func expectDegradedNaming(t *testing.T, region string, times int) *statushandler.MockStatusHandlerAPI {
+	t.Helper()
+	sh := statushandler.NewMockStatusHandlerAPI(t)
+	sh.EXPECT().
+		Degraded(mock.MatchedBy(func(message string) bool { return strings.Contains(message, region) })).
+		Return().
+		Times(times)
+	return sh
+}
+
+func TestInitSingleAccountFetchers_AppliesConfiguredRegions(t *testing.T) {
+	rt := newRegionsTest(t, config.SingleAccount, []string{"eu-west-1"}, "eu-west-1", "us-east-1")
+	sh := statushandler.NewMockStatusHandlerAPI(t)
+
+	fetchers := rt.strategy.initSingleAccountFetchers(t.Context(), singleAccountSession(), sh)
+	runCycles(t.Context(), fetchers, 2)
+
+	require.Len(t, rt.calls, 1)
+	assert.Equal(t, []string{"eu-west-1"}, rt.calls[0].regions)
+	assert.Equal(t, "eu-west-1", rt.calls[0].cfg.Region)
+	assert.Equal(t, "111", rt.calls[0].identity.Account)
+	assert.Equal(t, int32(1), rt.lookups.Load())
+	sh.AssertNotCalled(t, "Degraded", mock.Anything)
+}
+
+func TestInitSingleAccountFetchers_NoConfiguredRegions(t *testing.T) {
+	rt := newRegionsTest(t, config.SingleAccount, nil, "eu-west-1", "us-east-1")
+
+	rt.strategy.initSingleAccountFetchers(t.Context(), singleAccountSession(), statushandler.NewMockStatusHandlerAPI(t))
+
+	require.Len(t, rt.calls, 1)
+	assert.Nil(t, rt.calls[0].regions)
+	assert.Equal(t, "us-east-1", rt.calls[0].cfg.Region)
+	assert.Equal(t, int32(0), rt.lookups.Load())
+}
+
+func TestInitSingleAccountFetchers_NoUsableRegionsIsDegraded(t *testing.T) {
+	rt := newRegionsTest(t, config.SingleAccount, []string{"xx-fake-1"}, "eu-west-1")
+	sh := expectDegradedNaming(t, "xx-fake-1", 2)
+
+	fetchers := rt.strategy.initSingleAccountFetchers(t.Context(), singleAccountSession(), sh)
+	runCycles(t.Context(), fetchers, 2)
+
+	assert.Empty(t, rt.calls, "AWS fetchers must not be built when no configured region is usable")
+}
+
+func runOrgRegionsTest(t *testing.T, rt *regionsTest, statusHandler statushandler.StatusHandlerAPI, cycles int) {
+	t.Helper()
+	var roleARNs []string
+	session := &awsSession{
+		config:   fakeOrgAWSConfig("aws", []string{"111", "222"}, &roleARNs),
+		identity: &cloud.Identity{Account: "111", Partition: "aws"},
+	}
+	fetchers, err := rt.strategy.initOrgFetchers(t.Context(), session, statusHandler)
+	require.NoError(t, err)
+	runCycles(t.Context(), fetchers, cycles)
+}
+
+func TestInitOrgFetchers_AppliesConfiguredRegions(t *testing.T) {
+	rt := newRegionsTest(t, config.OrganizationAccount, []string{"eu-west-1"}, "eu-west-1", "us-east-1")
+	sh := statushandler.NewMockStatusHandlerAPI(t)
+
+	runOrgRegionsTest(t, rt, sh, 2)
+
+	require.Len(t, rt.calls, 2)
+	for _, call := range rt.calls {
+		assert.Equal(t, []string{"eu-west-1"}, call.regions)
+		assert.Equal(t, "eu-west-1", call.cfg.Region, "account %s", call.identity.Account)
+	}
+	assert.Equal(t, int32(1), rt.lookups.Load(), "the enabled regions are looked up once in total")
+	sh.AssertNotCalled(t, "Degraded", mock.Anything)
+}
+
+func TestInitOrgFetchers_NoUsableRegionsIsDegraded(t *testing.T) {
+	rt := newRegionsTest(t, config.OrganizationAccount, []string{"xx-fake-1"}, "eu-west-1")
+	sh := expectDegradedNaming(t, "xx-fake-1", 2)
+
+	runOrgRegionsTest(t, rt, sh, 2)
+
+	assert.Empty(t, rt.calls, "AWS fetchers must not be built when no configured region is usable")
+	assert.Equal(t, int32(1), rt.lookups.Load())
+}
+
+func TestInitOrgFetchers_NoConfiguredRegions(t *testing.T) {
+	rt := newRegionsTest(t, config.OrganizationAccount, nil, "eu-west-1", "us-east-1")
+
+	runOrgRegionsTest(t, rt, statushandler.NewMockStatusHandlerAPI(t), 1)
+
+	require.Len(t, rt.calls, 2)
+	for _, call := range rt.calls {
+		assert.Nil(t, call.regions)
+		assert.Equal(t, awslib.DefaultRegion, call.cfg.Region, "account %s", call.identity.Account)
+	}
+	assert.Equal(t, int32(0), rt.lookups.Load())
 }

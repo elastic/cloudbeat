@@ -19,6 +19,8 @@ package assetinventory
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/elastic/cloudbeat/internal/config"
 	"github.com/elastic/cloudbeat/internal/dataprovider/providers/cloud"
+	"github.com/elastic/cloudbeat/internal/infra/clog"
 	"github.com/elastic/cloudbeat/internal/inventory"
 	"github.com/elastic/cloudbeat/internal/inventory/awsfetcher"
 	"github.com/elastic/cloudbeat/internal/resources/providers/awslib"
@@ -77,10 +80,19 @@ func (s *strategy) initAwsFetchers(ctx context.Context, statusHandler statushand
 
 	// Early exit if we're scanning the entire account.
 	if s.cfg.CloudConfig.Aws.AccountType == config.SingleAccount {
-		return awsfetcher.New(ctx, s.logger, session.identity, session.config, statusHandler), nil
+		return s.initSingleAccountFetchers(ctx, session, statusHandler), nil
 	}
 
 	return s.initOrgFetchers(ctx, session, statusHandler)
+}
+
+func (s *strategy) initSingleAccountFetchers(ctx context.Context, session *awsSession, statusHandler statushandler.StatusHandlerAPI) []inventory.AssetFetcher {
+	resolved, err := s.resolveRegions(ctx, session.config)
+	if err != nil {
+		return s.noUsableRegionsFetchers(err, statusHandler)
+	}
+	session.config.Region = awslib.BaseRegion(session.config.Region, resolved.Included)
+	return s.awsFetchersFactory()(ctx, s.logger, session.identity, session.config, statusHandler, resolved.Included)
 }
 
 func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, statusHandler statushandler.StatusHandlerAPI) ([]inventory.AssetFetcher, error) {
@@ -111,11 +123,62 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 			s.logger.Infof("Skipping identity on purpose %+v", identity)
 			continue
 		}
-		accountFetchers := awsfetcher.New(ctx, s.logger, &identity, assumedRoleConfig, statusHandler)
+		// The root role may not be allowed to call DescribeRegions, so the
+		// regions are resolved with the first member account in use. The
+		// resolver remembers the outcome, so this looks them up once.
+		resolved, err := s.resolveRegions(ctx, assumedRoleConfig)
+		if err != nil {
+			return s.noUsableRegionsFetchers(err, statusHandler), nil
+		}
+		assumedRoleConfig.Region = awslib.BaseRegion(assumedRoleConfig.Region, resolved.Included)
+		accountFetchers := s.awsFetchersFactory()(ctx, s.logger, &identity, assumedRoleConfig, statusHandler, resolved.Included)
 		fetchers = append(fetchers, accountFetchers...)
 	}
 
 	return fetchers, nil
+}
+
+// resolveRegions resolves the configured regions with cfg. Only the first call
+// looks them up; later calls return the first call's outcome.
+func (s *strategy) resolveRegions(ctx context.Context, cfg awssdk.Config) (awslib.ResolvedRegions, error) {
+	if s.regionResolver == nil {
+		s.regionResolver = awslib.NewRegionResolver()
+	}
+	resolved, err := s.regionResolver.Resolve(ctx, cfg, s.cfg.CloudConfig.Aws.Regions, s.logger)
+	if err != nil && !errors.Is(err, awslib.ErrNoUsableRegions) {
+		err = fmt.Errorf("failed to resolve AWS regions %v: %w", s.cfg.CloudConfig.Aws.Regions, err)
+	}
+	return resolved, err
+}
+
+func (s *strategy) awsFetchersFactory() func(context.Context, *clog.Logger, *cloud.Identity, awssdk.Config, statushandler.StatusHandlerAPI, []string) []inventory.AssetFetcher {
+	if s.newAWSFetchers != nil {
+		return s.newAWSFetchers
+	}
+	return awsfetcher.New
+}
+
+// noUsableRegionsFetchers logs err and returns, instead of the AWS fetchers, a
+// single fetcher that scans nothing and reports err as degraded. The inventory
+// runs every fetcher once per period, so the placeholder re-asserts the
+// degraded status every cycle until the configuration changes; the status
+// handler drops a message it already holds, so the status is not re-sent.
+func (s *strategy) noUsableRegionsFetchers(err error, statusHandler statushandler.StatusHandlerAPI) []inventory.AssetFetcher {
+	s.logger.Error(err.Error())
+	return []inventory.AssetFetcher{&degradedFetcher{statusHandler: statusHandler, message: err.Error()}}
+}
+
+// degradedFetcher fetches no assets and reports message as degraded each time
+// it runs.
+type degradedFetcher struct {
+	statusHandler statushandler.StatusHandlerAPI
+	message       string
+}
+
+func (f *degradedFetcher) Fetch(_ context.Context, _ chan<- inventory.AssetEvent) {
+	if f.statusHandler != nil {
+		f.statusHandler.Degraded(f.message)
+	}
 }
 
 func assumeRole(client stscreds.AssumeRoleAPIClient, cfg awssdk.Config, arn string) awssdk.Config {

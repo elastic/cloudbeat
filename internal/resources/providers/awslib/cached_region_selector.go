@@ -20,7 +20,9 @@ package awslib
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -55,8 +57,55 @@ func CurrentRegionSelector() RegionsSelector {
 	return newCachedRegionSelector(&currentRegionSelector{}, "CurrentRegionSelectorCache", currentRegionCacheTTL)
 }
 
+const allRegionCacheKey = "AllRegionSelectorCache"
+
 func AllRegionSelector() RegionsSelector {
-	return newCachedRegionSelector(&allRegionSelector{}, "AllRegionSelectorCache", allRegionCacheTTL)
+	return newCachedRegionSelector(&allRegionSelector{}, allRegionCacheKey, allRegionCacheTTL)
+}
+
+// allRegionCacheUnverified is true while the all-region cache may hold a
+// configured region list that was never checked against the account, rather
+// than the account's enabled regions.
+var allRegionCacheUnverified atomic.Bool
+
+// storeAllRegionCache stores a copy of regions under the key AllRegionSelector
+// reads, with its TTL, and waits for the buffered write so the next read sees
+// it.
+func storeAllRegionCache(regions []string) bool {
+	ok := newCachedRegionSelector(nil, allRegionCacheKey, allRegionCacheTTL).setCache(slices.Clone(regions))
+	ristrettoCache.Wait()
+	return ok
+}
+
+// seedUnverifiedAllRegionCache seeds the all-region cache with regions, a
+// configured list that was not checked against the account; such an entry is
+// removed by the next resolve.
+func seedUnverifiedAllRegionCache(regions []string) bool {
+	ok := storeAllRegionCache(regions)
+	allRegionCacheUnverified.Store(true)
+	return ok
+}
+
+// seedVerifiedAllRegionCache seeds the all-region cache with regions that were
+// checked against the account. The unverified marker is cleared only when the
+// write succeeded.
+func seedVerifiedAllRegionCache(regions []string) bool {
+	ok := storeAllRegionCache(regions)
+	if ok {
+		allRegionCacheUnverified.Store(false)
+	}
+	return ok
+}
+
+// ClearAllRegionCache removes the cached result of AllRegionSelector and waits
+// for the removal to apply, so the next AllRegionSelector call looks the
+// regions up again. It is meant for tests, which share the process-global
+// cache, and for the region resolver, which uses it to drop a region list it
+// seeded without verifying it.
+func ClearAllRegionCache() {
+	ristrettoCache.Del(allRegionCacheKey)
+	ristrettoCache.Wait()
+	allRegionCacheUnverified.Store(false)
 }
 
 type cachedRegions struct {

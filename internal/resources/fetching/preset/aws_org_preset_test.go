@@ -72,7 +72,7 @@ func subtest(t *testing.T, drain bool) { //revive:disable-line:flag-parameter
 
 	factory := mockFactory(t,
 		nAccounts,
-		func(_ context.Context, _ *clog.Logger, _ aws.Config, ch chan fetching.ResourceInfo, _ *cloud.Identity, _ statushandler.StatusHandlerAPI) registry.FetchersMap {
+		func(_ context.Context, _ *clog.Logger, _ aws.Config, ch chan fetching.ResourceInfo, _ *cloud.Identity, _ statushandler.StatusHandlerAPI, _ []string) registry.FetchersMap {
 			if drain {
 				// create some resources if we are testing for that
 				go func() {
@@ -96,7 +96,7 @@ func subtest(t *testing.T, drain bool) { //revive:disable-line:flag-parameter
 	sh := statushandler.NewMockStatusHandlerAPI(t)
 
 	rootCh := make(chan fetching.ResourceInfo)
-	fetcherMap := newCisAwsOrganizationFetchers(ctx, testhelper.NewLogger(t), rootCh, accounts, nil, factory, sh)
+	fetcherMap := newCisAwsOrganizationFetchers(ctx, testhelper.NewLogger(t), rootCh, accounts, nil, factory, sh, nil)
 	assert.Lenf(t, fetcherMap, nAccounts, "Correct amount of maps")
 
 	if drain {
@@ -157,7 +157,7 @@ func TestNewCisAwsOrganizationFetchers_LeakContextDone(t *testing.T) {
 			},
 		}},
 		nil,
-		mockFactory(t, 1, func(_ context.Context, _ *clog.Logger, _ aws.Config, ch chan fetching.ResourceInfo, _ *cloud.Identity, _ statushandler.StatusHandlerAPI) registry.FetchersMap {
+		mockFactory(t, 1, func(_ context.Context, _ *clog.Logger, _ aws.Config, ch chan fetching.ResourceInfo, _ *cloud.Identity, _ statushandler.StatusHandlerAPI, _ []string) registry.FetchersMap {
 			ch <- fetching.ResourceInfo{
 				Resource:      mockResource(),
 				CycleMetadata: cycle.Metadata{Sequence: 1},
@@ -166,6 +166,7 @@ func TestNewCisAwsOrganizationFetchers_LeakContextDone(t *testing.T) {
 			return registry.FetchersMap{"fetcher": registry.RegisteredFetcher{}}
 		}),
 		sh,
+		nil,
 	)
 
 	cancel()
@@ -187,11 +188,12 @@ func TestNewCisAwsOrganizationFetchers_CloseChannel(t *testing.T) {
 			},
 		}},
 		nil,
-		mockFactory(t, 1, func(_ context.Context, _ *clog.Logger, _ aws.Config, ch chan fetching.ResourceInfo, _ *cloud.Identity, _ statushandler.StatusHandlerAPI) registry.FetchersMap {
+		mockFactory(t, 1, func(_ context.Context, _ *clog.Logger, _ aws.Config, ch chan fetching.ResourceInfo, _ *cloud.Identity, _ statushandler.StatusHandlerAPI, _ []string) registry.FetchersMap {
 			defer close(ch)
 			return registry.FetchersMap{"fetcher": registry.RegisteredFetcher{}}
 		}),
 		sh,
+		nil,
 	)
 }
 
@@ -222,15 +224,39 @@ func TestNewCisAwsOrganizationFetchers_Cache(t *testing.T) {
 			},
 		},
 		cache,
-		mockFactory(t, 1, func(_ context.Context, _ *clog.Logger, _ aws.Config, _ chan fetching.ResourceInfo, identity *cloud.Identity, _ statushandler.StatusHandlerAPI) registry.FetchersMap {
+		mockFactory(t, 1, func(_ context.Context, _ *clog.Logger, _ aws.Config, _ chan fetching.ResourceInfo, identity *cloud.Identity, _ statushandler.StatusHandlerAPI, _ []string) registry.FetchersMap {
 			assert.Equal(t, "2", identity.Account)
 			return registry.FetchersMap{"fetcher": registry.RegisteredFetcher{}}
 		}),
 		sh,
+		nil,
 	)
 	assert.Len(t, cache, 2)
 	assert.Len(t, m, 2)
 	assert.NotContains(t, cache, "3")
+}
+
+func TestNewCisAwsOrganizationFetchers_PassesRegions(t *testing.T) {
+	regions := []string{"eu-west-1", "us-east-1"}
+
+	newCisAwsOrganizationFetchers(
+		t.Context(),
+		testhelper.NewLogger(t),
+		make(chan fetching.ResourceInfo),
+		[]AwsAccount{{
+			Identity: cloud.Identity{
+				Account:      "1",
+				AccountAlias: "account",
+			},
+		}},
+		nil,
+		mockFactory(t, 1, func(_ context.Context, _ *clog.Logger, _ aws.Config, _ chan fetching.ResourceInfo, _ *cloud.Identity, _ statushandler.StatusHandlerAPI, got []string) registry.FetchersMap {
+			assert.Equal(t, regions, got)
+			return registry.FetchersMap{"fetcher": registry.RegisteredFetcher{}}
+		}),
+		statushandler.NewMockStatusHandlerAPI(t),
+		regions,
+	)
 }
 
 func mockResource() *fetching.MockResource {
@@ -252,8 +278,8 @@ func mockFactory(t *testing.T, times int64, f awsFactory) awsFactory {
 	t.Cleanup(func() {
 		assert.Equalf(t, times, called.Load(), "factory called unexpected number of times")
 	})
-	return func(ctx context.Context, logger *clog.Logger, config aws.Config, infos chan fetching.ResourceInfo, identity *cloud.Identity, api statushandler.StatusHandlerAPI) registry.FetchersMap {
+	return func(ctx context.Context, logger *clog.Logger, config aws.Config, infos chan fetching.ResourceInfo, identity *cloud.Identity, api statushandler.StatusHandlerAPI, regions []string) registry.FetchersMap {
 		called.Add(1)
-		return f(ctx, logger, config, infos, identity, api)
+		return f(ctx, logger, config, infos, identity, api, regions)
 	}
 }

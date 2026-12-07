@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
 )
@@ -92,6 +93,92 @@ func TestMultiRegionWrapper_NewMultiRegionClients(t *testing.T) {
 			clients := multiRegionClients.GetMultiRegionsClientMap()
 			if !reflect.DeepEqual(clients, tt.want) {
 				t.Errorf("GetRegions() got = %v, want %v", clients, tt.want)
+			}
+		})
+	}
+}
+
+func TestMultiRegionWrapper_NewMultiRegionClients_Regions(t *testing.T) {
+	const apRegion = "ap-south-1"
+	allThree := []string{usRegion, euRegion, apRegion}
+
+	tests := []struct {
+		name         string
+		selectorErr  error
+		selected     []string
+		regions      []string
+		cfgRegion    string
+		wantKeys     []string
+		wantNotBuilt []string
+		wantWarning  bool
+	}{
+		{
+			name:         "keeps only the configured regions",
+			selected:     allThree,
+			regions:      []string{euRegion, apRegion},
+			wantKeys:     []string{euRegion, apRegion},
+			wantNotBuilt: []string{usRegion},
+		},
+		{
+			name:     "nil regions keeps every selected region",
+			selected: allThree,
+			wantKeys: allThree,
+		},
+		{
+			name:        "selector failure falls back to the config region, then filters",
+			selectorErr: errors.New("fail to query endpoint"),
+			regions:     []string{euRegion},
+			cfgRegion:   euRegion,
+			wantKeys:    []string{euRegion},
+		},
+		{
+			name:         "no overlap yields an empty map and a warning",
+			selected:     []string{usRegion},
+			regions:      []string{euRegion},
+			wantKeys:     []string{},
+			wantNotBuilt: []string{usRegion},
+			wantWarning:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			selector := &MockRegionsSelector{}
+			if tt.selectorErr != nil {
+				selector.On("Regions", mock.Anything, mock.Anything).Return(nil, tt.selectorErr)
+			} else {
+				selector.On("Regions", mock.Anything, mock.Anything).Return(tt.selected, nil)
+			}
+
+			var built []string
+			factory := func(cfg aws.Config) string {
+				built = append(built, cfg.Region)
+				return cfg.Region
+			}
+
+			log, observed := testhelper.NewObserverLogger(t)
+			f := MultiRegionClientFactory[string]{Regions: tt.regions}
+			clients := f.NewMultiRegionClients(t.Context(), selector, aws.Config{Region: tt.cfgRegion}, factory, log).GetMultiRegionsClientMap()
+
+			assert.ElementsMatch(t, tt.wantKeys, lo.Keys(clients))
+			for _, region := range tt.wantNotBuilt {
+				assert.NotContains(t, built, region)
+			}
+
+			warnings := 0
+			for _, entry := range observed.All() {
+				if entry.Level == zapcore.WarnLevel {
+					warnings++
+					assert.Contains(t, entry.Message, "None of the configured regions")
+					for _, region := range tt.regions {
+						assert.Contains(t, entry.Message, region)
+					}
+				}
+			}
+			if tt.wantWarning {
+				assert.Equal(t, 1, warnings)
+			} else {
+				assert.Zero(t, warnings)
 			}
 		})
 	}

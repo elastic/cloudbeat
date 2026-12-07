@@ -24,7 +24,9 @@ import (
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
@@ -40,6 +42,29 @@ func TestCachedRegionSelectorTestSuite(t *testing.T) {
 	s := new(CachedRegionSelectorTestSuite)
 
 	suite.Run(t, s)
+}
+
+func TestClearAllRegionCache(t *testing.T) {
+	t.Cleanup(ClearAllRegionCache)
+	require.True(t, seedUnverifiedAllRegionCache([]string{"eu-west-1"}))
+	require.True(t, allRegionCacheUnverified.Load())
+
+	ClearAllRegionCache()
+
+	_, ok := ristrettoCache.Get(allRegionCacheKey)
+	assert.False(t, ok, "the all-region cache entry is removed")
+	assert.False(t, allRegionCacheUnverified.Load(), "the unverified mark is cleared")
+}
+
+func TestSeedAllRegionCache_VerifiedSeedClearsUnverifiedMark(t *testing.T) {
+	t.Cleanup(ClearAllRegionCache)
+	require.True(t, seedUnverifiedAllRegionCache([]string{"eu-west-1"}))
+	require.True(t, seedVerifiedAllRegionCache([]string{"eu-west-1", "us-east-1"}))
+
+	assert.False(t, allRegionCacheUnverified.Load())
+	cached, ok := ristrettoCache.Get(allRegionCacheKey)
+	require.True(t, ok)
+	assert.Equal(t, []string{"eu-west-1", "us-east-1"}, cached.regions)
 }
 
 func (s *CachedRegionSelectorTestSuite) initTest() (*cachedRegionSelector, *MockRegionsSelector) {

@@ -42,8 +42,13 @@ type CrossRegionFactory[T any] interface {
 }
 
 type (
-	MultiRegionClientFactory[T any] struct{}
-	multiRegionWrapper[T any]       struct {
+	// MultiRegionClientFactory builds one client per region.
+	// Regions, when non-empty, restricts the clients to those regions. It must already be normalised
+	// (lowercase, trimmed, no wildcard). When empty, every region the selector returns is used.
+	MultiRegionClientFactory[T any] struct {
+		Regions []string
+	}
+	multiRegionWrapper[T any] struct {
 		clients map[string]T
 	}
 )
@@ -55,6 +60,10 @@ func (w *MultiRegionClientFactory[T]) NewMultiRegionClients(ctx context.Context,
 	if err != nil {
 		log.Errorf("Region '%s' selected after failure to retrieve aws regions: %v", cfg.Region, err)
 		regionList = []string{cfg.Region}
+	}
+	regionList = IntersectRegions(regionList, w.Regions)
+	if len(w.Regions) > 0 && len(regionList) == 0 {
+		log.Warnf("None of the configured regions is available for this client, no clients are created. Configured regions: %v", w.Regions)
 	}
 	for _, region := range regionList {
 		cfg.Region = region
