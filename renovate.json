@@ -7,7 +7,6 @@
     "main",
     "9.6",
     "9.5",
-    "9.4",
     "8.19"
   ],
   "schedule": [
@@ -346,7 +345,7 @@
       "allowedVersions": "<1.21.0"
     },
     {
-      "description": "Cap trivy below v0.76.0 - v0.76.0 requires opa v1.21.1 and gobwas/glob v1.0.0, which removes glob.Glob and breaks go.opentelemetry.io/collector/confmap (undefined: glob.Glob). Re-enable once otel confmap migrates (opentelemetry-collector#15928). Must stay after the 'Enable indirect Go dependencies' rule; the 9.4 trivy cap below is stricter and takes precedence there",
+      "description": "Cap trivy below v0.76.0 - v0.76.0 requires opa v1.21.1 and gobwas/glob v1.0.0, which removes glob.Glob and breaks go.opentelemetry.io/collector/confmap (undefined: glob.Glob). Re-enable once otel confmap migrates (opentelemetry-collector#15928). Must stay after the 'Enable indirect Go dependencies' rule",
       "matchManagers": [
         "gomod"
       ],
@@ -400,119 +399,6 @@
         "major"
       ],
       "enabled": false
-    },
-    {
-      "description": "9.4: disable elastic packages - they are coupled to the pinned elastic/beats (e.g. elastic-agent-libs v0.47.0 breaks libbeat: undefined paths.Paths), and beats cannot be bumped because newer beats requires Go 1.27. Must stay after the 'Enable indirect Go dependencies' rule",
-      "matchBaseBranches": [
-        "9.4"
-      ],
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchPackageNames": [
-        "github.com/elastic/**"
-      ],
-      "enabled": false
-    },
-    {
-      "description": "9.4: disable beats branch tracking - the git-refs manager is not covered by the gomod rule above, and newer beats requires Go 1.27, which 9.4 does not move to",
-      "matchBaseBranches": [
-        "9.4"
-      ],
-      "matchDepNames": [
-        "https://github.com/elastic/beats"
-      ],
-      "enabled": false
-    },
-    {
-      "description": "9.4: cap trivy below v0.75.0 - v0.75.0 requires Go 1.27, which 9.4 does not move to. Patch updates within 0.74.x still flow",
-      "matchBaseBranches": [
-        "9.4"
-      ],
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchPackageNames": [
-        "github.com/aquasecurity/trivy"
-      ],
-      "allowedVersions": "<0.75.0",
-      "addLabels": [
-        "go-1.27-blocked"
-      ]
-    },
-    {
-      "description": "9.4: cap fluxcd/cli-utils below v1.4.0 - v1.4.0 requires Go 1.27, which 9.4 does not move to",
-      "matchBaseBranches": [
-        "9.4"
-      ],
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchPackageNames": [
-        "github.com/fluxcd/cli-utils"
-      ],
-      "allowedVersions": "<1.4.0",
-      "addLabels": [
-        "go-1.27-blocked"
-      ]
-    },
-    {
-      "description": "9.4: cap sigstore/sigstore below v1.11.0 - v1.11.0 requires Go 1.27, which 9.4 does not move to",
-      "matchBaseBranches": [
-        "9.4"
-      ],
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchPackageNames": [
-        "github.com/sigstore/sigstore"
-      ],
-      "allowedVersions": "<1.11.0",
-      "addLabels": [
-        "go-1.27-blocked"
-      ]
-    },
-    {
-      "description": "9.4: cap sigstore/rekor below v1.5.5 - v1.5.5 raises go.mod to go 1.27, which 9.4 does not move to. Patch updates within 1.5.x up to v1.5.4 still flow. Must stay after the 'Enable indirect Go dependencies' rule",
-      "matchBaseBranches": [
-        "9.4"
-      ],
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchPackageNames": [
-        "github.com/sigstore/rekor"
-      ],
-      "allowedVersions": "<1.5.5",
-      "addLabels": [
-        "go-1.27-blocked"
-      ]
-    },
-    {
-      "description": "9.4: disable moby updates - the bumps raise go.mod to go 1.26.8 while 9.4 CI runs Go 1.26.6, and they are indirect-only. Must stay after the 'Enable indirect Go dependencies' rule",
-      "matchBaseBranches": [
-        "9.4"
-      ],
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchPackageNames": [
-        "github.com/moby/**"
-      ],
-      "enabled": false
-    },
-    {
-      "description": "9.4: stay on Go 1.26.6 - no Go 1.27 upgrade is planned on this branch, and the hermit go package has no 1.26.7+ (go.hcl in cashapp/hermit-packages stops at 1.26.6), so a go.mod bump to 1.26.7+ cannot pass CI. Raise the cap once hermit adds them",
-      "matchBaseBranches": [
-        "9.4"
-      ],
-      "matchDepNames": [
-        "go"
-      ],
-      "allowedVersions": "<1.26.7",
-      "addLabels": [
-        "go-1.27-blocked"
-      ]
     },
     {
       "description": "Auto-merge minor, patch, digest, and pin updates for all packages",
@@ -733,7 +619,6 @@
       "matchBaseBranches": [
         "9.6",
         "9.5",
-        "9.4",
         "8.19"
       ],
       "matchFileNames": [
@@ -750,7 +635,6 @@
       "matchBaseBranches": [
         "9.6",
         "9.5",
-        "9.4",
         "8.19"
       ],
       "matchManagers": [
@@ -763,7 +647,6 @@
       "matchBaseBranches": [
         "9.6",
         "9.5",
-        "9.4",
         "8.19"
       ],
       "matchManagers": [
