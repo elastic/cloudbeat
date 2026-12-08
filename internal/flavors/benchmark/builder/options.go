@@ -38,7 +38,7 @@ func WithManagerTimeout(timeout time.Duration) Option {
 // the same for every benchmark and comes from the configuration, see Builder.buildBase.
 func WithAccountFetchers(accountOf func(key string) string) Option {
 	return func(b *Builder) {
-		b.managerOptions = append(b.managerOptions, manager.WithGroups(accountOf))
+		b.managerOptions = append(b.managerOptions, manager.WithGroups("account", accountOf))
 	}
 }
 
