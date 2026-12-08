@@ -22,8 +22,8 @@ require (
 	github.com/aquasecurity/trivy v0.75.0
 	github.com/aquasecurity/trivy-db v0.0.0-20261208115142-f83392a820e8
 	github.com/aws/aws-sdk-go-v2 v1.49.0
-	github.com/aws/aws-sdk-go-v2/config v1.33.26
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
+	github.com/aws/aws-sdk-go-v2/config v1.33.27
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.8
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.12
 	github.com/aws/aws-sdk-go-v2/service/accessanalyzer v1.57.15
 	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.82.3
@@ -36,16 +36,16 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.1
 	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.42.3
 	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.3
-	github.com/aws/aws-sdk-go-v2/service/iam v1.69.0
+	github.com/aws/aws-sdk-go-v2/service/iam v1.70.0
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.3
 	github.com/aws/aws-sdk-go-v2/service/lambda v1.118.3
-	github.com/aws/aws-sdk-go-v2/service/organizations v1.63.3
+	github.com/aws/aws-sdk-go-v2/service/organizations v1.64.0
 	github.com/aws/aws-sdk-go-v2/service/rds v1.136.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
 	github.com/aws/aws-sdk-go-v2/service/s3control v1.82.1
 	github.com/aws/aws-sdk-go-v2/service/securityhub v1.88.3
 	github.com/aws/aws-sdk-go-v2/service/sns v1.48.3
-	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0
+	github.com/aws/aws-sdk-go-v2/service/sts v1.55.0
 	github.com/aws/smithy-go v1.28.13
 	github.com/dgraph-io/ristretto/v2 v2.4.2
 	github.com/djherbis/times v1.6.0
