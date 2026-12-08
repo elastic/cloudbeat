@@ -29,6 +29,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/elastic/cloudbeat/internal/resources/fetching/cycle"
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
@@ -108,7 +109,7 @@ func TestManager_RunsAtMostTheLimitOfGroupsAtTheSameTime(t *testing.T) {
 			active.remove(key)
 			return nil
 		}}
-		m := newTestManager(t, time.Hour, time.Hour, reg, WithGroups(accountOf), WithMaxConcurrentGroups(2))
+		m := newTestManager(t, time.Hour, time.Hour, reg, WithGroups("account", accountOf), WithMaxConcurrentGroups(2))
 
 		done := make(chan struct{})
 		go func() {
@@ -184,7 +185,7 @@ func TestManager_FetcherTimeoutStartsWhenItsGroupStarts(t *testing.T) {
 				}
 			},
 		}
-		m := newTestManager(t, time.Hour, timeout, reg, WithGroups(accountOf), WithMaxConcurrentGroups(1))
+		m := newTestManager(t, time.Hour, timeout, reg, WithGroups("account", accountOf), WithMaxConcurrentGroups(1))
 
 		start := time.Now()
 		m.fetchIteration(t.Context())
@@ -207,7 +208,7 @@ func TestManager_DoesNotStartGroupsWhenContextIsDone(t *testing.T) {
 				return ctx.Err()
 			},
 		}
-		m := newTestManager(t, time.Hour, time.Hour, reg, WithGroups(accountOf), WithMaxConcurrentGroups(1))
+		m := newTestManager(t, time.Hour, time.Hour, reg, WithGroups("account", accountOf), WithMaxConcurrentGroups(1))
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -258,22 +259,73 @@ func TestManager_DoesNotStartACycleWhileOneIsRunning(t *testing.T) {
 	})
 }
 
+// groupLogs returns the messages that the manager logs for the start and the finish of each group,
+// without the duration.
+func groupLogs(logs *observer.ObservedLogs) []string {
+	var messages []string
+	for _, entry := range logs.All() {
+		if !strings.HasPrefix(entry.Message, "Fetching ") {
+			continue
+		}
+		message, _, _ := strings.Cut(entry.Message, " after ")
+		messages = append(messages, message)
+	}
+	return messages
+}
+
+func TestManager_LogsTheStartAndTheFinishOfEachGroup(t *testing.T) {
+	reg := &fakeRegistry{
+		keys: []string{"222-iam", "111-s3", "111-iam", "333-iam"},
+		run:  func(context.Context, string) error { return nil },
+	}
+
+	t.Run("with groups", func(t *testing.T) {
+		logger, logs := testhelper.NewObserverLogger(t)
+		m, err := NewManager(t.Context(), logger, time.Hour, time.Hour, reg, statushandler.NOOP{},
+			WithGroups("account", accountOf), WithMaxConcurrentGroups(1))
+		require.NoError(t, err)
+
+		m.fetchIteration(t.Context())
+
+		// One group at a time, so the start and the finish of the groups are in the order of their names.
+		assert.Equal(t, []string{
+			"Fetching account 111", "Fetching account 111 - Finished",
+			"Fetching account 222", "Fetching account 222 - Finished",
+			"Fetching account 333", "Fetching account 333 - Finished",
+		}, groupLogs(logs))
+	})
+
+	t.Run("without groups", func(t *testing.T) {
+		logger, logs := testhelper.NewObserverLogger(t)
+		m, err := NewManager(t.Context(), logger, time.Hour, time.Hour, reg, statushandler.NOOP{}, WithMaxConcurrentGroups(1))
+		require.NoError(t, err)
+
+		m.fetchIteration(t.Context())
+
+		assert.Empty(t, groupLogs(logs))
+	})
+}
+
 func TestManager_groupKeys(t *testing.T) {
 	keys := []string{"333-s3", "111-iam", "222-iam", "111-s3", "333-iam"}
 
 	tests := []struct {
 		name    string
 		groupOf func(string) string
-		want    [][]string
+		want    []fetcherGroup
 	}{
 		{
 			name: "without groups all the keys are one group",
-			want: [][]string{keys},
+			want: []fetcherGroup{{name: "", keys: keys}},
 		},
 		{
 			name:    "groups are in the order of their names",
 			groupOf: accountOf,
-			want:    [][]string{{"111-iam", "111-s3"}, {"222-iam"}, {"333-s3", "333-iam"}},
+			want: []fetcherGroup{
+				{name: "111", keys: []string{"111-iam", "111-s3"}},
+				{name: "222", keys: []string{"222-iam"}},
+				{name: "333", keys: []string{"333-s3", "333-iam"}},
+			},
 		},
 	}
 	for _, tt := range tests {

@@ -57,6 +57,9 @@ type Manager struct {
 	// groupOf returns the group of a fetcher from its key. It is nil when the fetchers are not in groups.
 	groupOf func(key string) string
 
+	// groupKind is what a group is, for the logs. For example "account".
+	groupKind string
+
 	// Number of groups that run at the same time
 	maxConcurrentGroups int
 
@@ -76,9 +79,13 @@ type Option func(m *Manager)
 // The fetchers of a group start together, and WithMaxConcurrentGroups limits the groups that run at the same
 // time. The duration limit of a fetcher starts when its group starts.
 //
+// kind is what a group is, for example "account". The manager logs when it starts and when it finishes each
+// group, as "Fetching account 123456789012" and "Fetching account 123456789012 - Finished after 2m3s".
+//
 // Without this option all the fetchers are one group, so they all start together.
-func WithGroups(groupOf func(key string) string) Option {
+func WithGroups(kind string, groupOf func(key string) string) Option {
 	return func(m *Manager) {
+		m.groupKind = kind
 		m.groupOf = groupOf
 	}
 }
@@ -193,10 +200,25 @@ func (m *Manager) fetchIteration(ctx context.Context) {
 	logger.Infof("Cycle %d resource fetching has ended", seq)
 }
 
+// fetcherGroup is the keys of the fetchers of one group.
+type fetcherGroup struct {
+	name string
+	keys []string
+}
+
 // fetchGroup runs the fetchers of a group together and waits for them.
-func (m *Manager) fetchGroup(ctx context.Context, logger *clog.Logger, keys []string, cycleMetadata cycle.Metadata) {
+func (m *Manager) fetchGroup(ctx context.Context, logger *clog.Logger, group fetcherGroup, cycleMetadata cycle.Metadata) {
+	// Without groups there is one group with all the fetchers, and the logs of the cycle are enough.
+	if m.groupOf != nil {
+		start := time.Now()
+		logger.Infof("Fetching %s %s", m.groupKind, group.name)
+		defer func() {
+			logger.Infof("Fetching %s %s - Finished after %s", m.groupKind, group.name, time.Since(start))
+		}()
+	}
+
 	wg := &sync.WaitGroup{}
-	for _, key := range keys {
+	for _, key := range group.keys {
 		wg.Go(func() {
 			err := m.fetchSingle(ctx, key, cycleMetadata)
 			if err != nil {
@@ -209,9 +231,9 @@ func (m *Manager) fetchGroup(ctx context.Context, logger *clog.Logger, keys []st
 
 // groupKeys returns the keys of each group. The groups are in the order of their names, so that a group runs at
 // about the same time in each cycle. All the keys are one group when the fetchers are not in groups.
-func (m *Manager) groupKeys(keys []string) [][]string {
+func (m *Manager) groupKeys(keys []string) []fetcherGroup {
 	if m.groupOf == nil {
-		return [][]string{keys}
+		return []fetcherGroup{{name: "", keys: keys}}
 	}
 
 	byGroup := make(map[string][]string)
@@ -220,9 +242,9 @@ func (m *Manager) groupKeys(keys []string) [][]string {
 		byGroup[group] = append(byGroup[group], key)
 	}
 
-	groups := make([][]string, 0, len(byGroup))
-	for _, group := range slices.Sorted(maps.Keys(byGroup)) {
-		groups = append(groups, byGroup[group])
+	groups := make([]fetcherGroup, 0, len(byGroup))
+	for _, name := range slices.Sorted(maps.Keys(byGroup)) {
+		groups = append(groups, fetcherGroup{name: name, keys: byGroup[name]})
 	}
 	return groups
 }
