@@ -847,3 +847,28 @@ func TestAWSOrg_Initialize_LooksUpRegionsWithMemberAccount(t *testing.T) {
 	require.Len(t, lookedUpWith, 1)
 	assert.Same(t, credentials["456"], lookedUpWith[0], "the regions are looked up with the member account's config")
 }
+
+func TestAWSOrg_Initialize_RegionNotEnabledInLookupAccountIsUnverified(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	// No degraded status is expected: the mock fails the test on any call.
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t))
+	// Even a resolver injected with SingleAccount set is used with the
+	// organization behaviour: opt-in regions are enabled per account, so a
+	// region not enabled in the lookup account may be enabled in others.
+	resolver := awslib.NewRegionResolverWithLookup(func(ctx context.Context, cfg aws.Config) ([]string, error) {
+		ot.lookups.Add(1)
+		return regionNotEnabledLookup(ctx, cfg)
+	})
+	resolver.SingleAccount = true
+	ot.org.RegionResolver = resolver
+	ot.run(t, []string{"me-south-1", "af-south-1"}, 2)
+
+	require.Len(t, ot.calls, 2)
+	for _, call := range ot.calls {
+		assert.Equal(t, []string{"af-south-1", "me-south-1"}, call.regions, "the list as typed")
+		require.Len(t, call.accounts, 2)
+	}
+	assert.False(t, resolver.SingleAccount)
+	assert.Equal(t, int32(2), ot.lookups.Load(), "one lookup per listed region, remembered")
+}

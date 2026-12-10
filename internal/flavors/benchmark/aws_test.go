@@ -25,6 +25,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
+	"github.com/aws/smithy-go"
 	libbeataws "github.com/elastic/beats/v7/x-pack/libbeat/common/aws"
 	"github.com/elastic/beats/v7/x-pack/libbeat/common/identityfederation"
 	"github.com/stretchr/testify/assert"
@@ -249,6 +250,45 @@ func fakeRegionLookup(enabled ...string) func(context.Context, aws.Config) ([]st
 	return func(context.Context, aws.Config) ([]string, error) {
 		return enabled, nil
 	}
+}
+
+// regionNotEnabledLookup fails every lookup the way EC2 answers from a region
+// that is not enabled for the account.
+func regionNotEnabledLookup(context.Context, aws.Config) ([]string, error) {
+	return nil, &smithy.GenericAPIError{Code: "AuthFailure", Message: "AWS was not able to validate the provided access credentials"}
+}
+
+func TestAWS_Initialize_RegionNotEnabledIsDegraded(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Cleanup(awslib.ClearAllRegionCache)
+
+	sh := statushandler.NewMockStatusHandlerAPI(t)
+	var degraded []string
+	sh.EXPECT().Degraded(mock.Anything).Run(func(msg string) {
+		degraded = append(degraded, msg)
+	}).Return()
+
+	// The resolver is injected without SingleAccount; the single-account
+	// benchmark sets it, so a region not enabled for the account is unusable.
+	a := &AWS{
+		IdentityProvider: mockAwsIdentityProvider(nil),
+		StatusHandler:    sh,
+		RegionResolver:   awslib.NewRegionResolverWithLookup(regionNotEnabledLookup),
+		newFetchers: func(context.Context, *clog.Logger, aws.Config, chan fetching.ResourceInfo, *cloud.Identity, statushandler.StatusHandlerAPI, []string) registry.FetchersMap {
+			t.Fatal("fetchers must not be built when no configured region is usable")
+			return nil
+		},
+	}
+
+	reg, _, _, err := a.initialize(t.Context(), testhelper.NewLogger(t), regionsTestConfig([]string{"af-south-1"}), make(chan fetching.ResourceInfo))
+	require.NoError(t, err)
+	defer reg.Stop()
+
+	assert.True(t, a.RegionResolver.SingleAccount)
+	reg.Update(t.Context())
+	assert.Empty(t, reg.Keys())
+	require.Len(t, degraded, 1)
+	assert.Contains(t, degraded[0], "af-south-1: region not enabled")
 }
 
 func TestAWS_Initialize_NoUsableRegionsIsDegraded(t *testing.T) {

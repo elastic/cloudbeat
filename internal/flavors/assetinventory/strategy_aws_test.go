@@ -32,6 +32,7 @@ import (
 	orgtypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	ststypes "github.com/aws/aws-sdk-go-v2/service/sts/types"
+	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -304,4 +305,46 @@ func TestInitOrgFetchers_NoConfiguredRegions(t *testing.T) {
 		assert.Equal(t, awslib.DefaultRegion, call.cfg.Region, "account %s", call.identity.Account)
 	}
 	assert.Equal(t, int32(0), rt.lookups.Load())
+}
+
+// regionNotEnabledResolver returns a resolver whose every lookup fails the way
+// EC2 answers from a region that is not enabled for the account, with
+// SingleAccount set as given, and counts the lookups.
+func regionNotEnabledResolver(rt *regionsTest, singleAccount bool) *awslib.RegionResolver {
+	resolver := awslib.NewRegionResolverWithLookup(func(context.Context, awssdk.Config) ([]string, error) {
+		rt.lookups.Add(1)
+		return nil, &smithy.GenericAPIError{Code: "AuthFailure", Message: "AWS was not able to validate the provided access credentials"}
+	})
+	resolver.SingleAccount = singleAccount
+	return resolver
+}
+
+func TestInitSingleAccountFetchers_RegionNotEnabledIsDegraded(t *testing.T) {
+	rt := newRegionsTest(t, config.SingleAccount, []string{"af-south-1"})
+	rt.strategy.regionResolver = regionNotEnabledResolver(rt, false)
+	sh := expectDegradedNaming(t, "af-south-1: region not enabled", 2)
+
+	fetchers := rt.strategy.initSingleAccountFetchers(t.Context(), singleAccountSession(), sh)
+	runCycles(t.Context(), fetchers, 2)
+
+	assert.Empty(t, rt.calls, "AWS fetchers must not be built when no configured region is usable")
+	assert.True(t, rt.strategy.regionResolver.SingleAccount)
+}
+
+func TestInitOrgFetchers_RegionNotEnabledInLookupAccountIsUnverified(t *testing.T) {
+	rt := newRegionsTest(t, config.OrganizationAccount, []string{"me-south-1", "af-south-1"})
+	// Even a resolver injected with SingleAccount set is used with the
+	// organization behaviour.
+	rt.strategy.regionResolver = regionNotEnabledResolver(rt, true)
+	sh := statushandler.NewMockStatusHandlerAPI(t)
+
+	runOrgRegionsTest(t, rt, sh, 2)
+
+	require.Len(t, rt.calls, 2)
+	for _, call := range rt.calls {
+		assert.Equal(t, []string{"af-south-1", "me-south-1"}, call.regions, "the list as typed")
+	}
+	assert.False(t, rt.strategy.regionResolver.SingleAccount)
+	assert.Equal(t, int32(2), rt.lookups.Load(), "one lookup per listed region, remembered")
+	sh.AssertNotCalled(t, "Degraded", mock.Anything)
 }

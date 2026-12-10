@@ -112,6 +112,10 @@ func (a *AWSOrg) initialize(ctx context.Context, log *clog.Logger, cfg *config.C
 	if a.RegionResolver == nil {
 		a.RegionResolver = awslib.NewRegionResolver()
 	}
+	// The regions are looked up with one member account, and opt-in regions
+	// are enabled per account: a region not enabled in that account must not
+	// be taken as unusable for the whole organization.
+	a.RegionResolver.SingleAccount = false
 
 	cache := make(map[string]registry.FetchersMap)
 	reg := registry.NewRegistry(log, registry.WithUpdater(

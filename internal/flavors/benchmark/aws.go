@@ -89,6 +89,9 @@ func (a *AWS) initialize(ctx context.Context, log *clog.Logger, cfg *config.Conf
 	if a.RegionResolver == nil {
 		a.RegionResolver = awslib.NewRegionResolver()
 	}
+	// This benchmark scans one account, so a region not enabled for it is
+	// unusable.
+	a.RegionResolver.SingleAccount = true
 	resolved, err := a.RegionResolver.Resolve(ctx, *awsConfig, cfg.CloudConfig.Aws.Regions, log)
 	if errors.Is(err, awslib.ErrNoUsableRegions) {
 		log.Error(err.Error())

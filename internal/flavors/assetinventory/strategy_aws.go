@@ -87,7 +87,7 @@ func (s *strategy) initAwsFetchers(ctx context.Context, statusHandler statushand
 }
 
 func (s *strategy) initSingleAccountFetchers(ctx context.Context, session *awsSession, statusHandler statushandler.StatusHandlerAPI) []inventory.AssetFetcher {
-	resolved, err := s.resolveRegions(ctx, session.config)
+	resolved, err := s.resolveRegions(ctx, session.config, true)
 	if err != nil {
 		return s.noUsableRegionsFetchers(err, statusHandler)
 	}
@@ -126,7 +126,7 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 		// The root role may not be allowed to call DescribeRegions, so the
 		// regions are resolved with the first member account in use. The
 		// resolver remembers the outcome, so this looks them up once.
-		resolved, err := s.resolveRegions(ctx, assumedRoleConfig)
+		resolved, err := s.resolveRegions(ctx, assumedRoleConfig, false)
 		if err != nil {
 			return s.noUsableRegionsFetchers(err, statusHandler), nil
 		}
@@ -139,11 +139,15 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 }
 
 // resolveRegions resolves the configured regions with cfg. Only the first call
-// looks them up; later calls return the first call's outcome.
-func (s *strategy) resolveRegions(ctx context.Context, cfg awssdk.Config) (awslib.ResolvedRegions, error) {
+// looks them up; later calls return the first call's outcome. singleAccount is
+// true on the single-account path and false on the organization path, where
+// opt-in regions are enabled per account and a region not enabled in the
+// lookup account must not be taken as unusable.
+func (s *strategy) resolveRegions(ctx context.Context, cfg awssdk.Config, singleAccount bool) (awslib.ResolvedRegions, error) {
 	if s.regionResolver == nil {
 		s.regionResolver = awslib.NewRegionResolver()
 	}
+	s.regionResolver.SingleAccount = singleAccount
 	resolved, err := s.regionResolver.Resolve(ctx, cfg, s.cfg.CloudConfig.Aws.Regions, s.logger)
 	if err != nil && !errors.Is(err, awslib.ErrNoUsableRegions) {
 		err = fmt.Errorf("failed to resolve AWS regions %v: %w", s.cfg.CloudConfig.Aws.Regions, err)
