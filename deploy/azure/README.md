@@ -79,6 +79,12 @@ own URL (`deployment().properties.templateLink`):
 | `elasticResourceType`     | `deployment` or `project`                                         |
 | `elasticResourceId`       | Elastic deployment or project ID, letters and digits only         |
 
+For a production Elastic Cloud Hosted deployment, the issuer is always the `aws` `us-east-1` issuer, whatever
+`elasticCloudProvider` and `elasticCloudRegion` are. Until the agentless regional migration is complete, the agent of
+each such deployment runs in AWS `us-east-1`. Remove this rule together with the same rule in
+[`federated-identity-wii-aws.yml`](../cloudformation/federated-identity-wii-aws.yml) and the interim override in
+cloud-iac-provisioner: https://github.com/elastic/ingest-dev/issues/10285
+
 The package manifest puts the "Deploy to Azure" link in `iac_template_url`, with Kibana tokens for the values. The
 template URL, with its query string, is URL-encoded after `/uri/`:
 
