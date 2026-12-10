@@ -121,12 +121,6 @@ func (r *RegionResolver) Resolve(ctx context.Context, cfg aws.Config, configured
 // resolve does the work of Resolve. final is false when the outcome must not
 // be remembered.
 func (r *RegionResolver) resolve(ctx context.Context, cfg aws.Config, configured []string, log *clog.Logger) (_ ResolvedRegions, final bool, _ error) {
-	// An unverified list seeded by an earlier resolver, for an earlier
-	// configuration, must not keep answering AllRegionSelector.
-	if allRegionCacheUnverified.Load() {
-		ClearAllRegionCache()
-	}
-
 	listed := NormalizeRegions(configured)
 	if listed == nil {
 		return ResolvedRegions{}, true, nil
@@ -155,15 +149,8 @@ func (r *RegionResolver) resolve(ctx context.Context, cfg aws.Config, configured
 			//nolint:nilerr // the lookup error is logged above; continue with the list as typed
 			return ResolvedRegions{Included: listed, Unverified: true}, false, nil
 		}
-		if !seedUnverifiedAllRegionCache(listed) {
-			log.Errorf("Failed setting regions cache")
-		}
 		log.Infof("Included aws regions (unverified): %v", listed)
 		return ResolvedRegions{Included: listed, Unverified: true}, true, nil
-	}
-
-	if !seedVerifiedAllRegionCache(enabled) {
-		log.Errorf("Failed setting regions cache")
 	}
 
 	included := IntersectRegions(listed, enabled)

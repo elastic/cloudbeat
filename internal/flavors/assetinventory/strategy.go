@@ -56,7 +56,7 @@ type strategy struct {
 	regionResolver *awslib.RegionResolver
 	// newAWSFetchers builds the fetchers of one AWS account. A nil value means
 	// awsfetcher.New.
-	newAWSFetchers func(context.Context, *clog.Logger, *cloud.Identity, awssdk.Config, statushandler.StatusHandlerAPI, []string) []inventory.AssetFetcher
+	newAWSFetchers func(context.Context, *clog.Logger, *cloud.Identity, awssdk.Config, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) []inventory.AssetFetcher
 }
 
 func (s *strategy) NewAssetInventory(ctx context.Context, client beat.Client) (inventory.AssetInventory, error) {

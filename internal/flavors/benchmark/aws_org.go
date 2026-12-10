@@ -65,7 +65,7 @@ type AWSOrg struct {
 
 	// newOrgFetchers builds the fetchers of every account. A nil value means
 	// preset.NewCisAwsOrganizationFetchers.
-	newOrgFetchers func(context.Context, *clog.Logger, chan fetching.ResourceInfo, []preset.AwsAccount, map[string]registry.FetchersMap, statushandler.StatusHandlerAPI, []string) map[string]registry.FetchersMap
+	newOrgFetchers func(context.Context, *clog.Logger, chan fetching.ResourceInfo, []preset.AwsAccount, map[string]registry.FetchersMap, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) map[string]registry.FetchersMap
 }
 
 func (a *AWSOrg) NewBenchmark(ctx context.Context, log *clog.Logger, cfg *config.Config) (builder.Benchmark, error) {
@@ -135,7 +135,7 @@ func (a *AWSOrg) initialize(ctx context.Context, log *clog.Logger, cfg *config.C
 				return a.AWSCredsValidator.Validate(ctx, item.Config, log)
 			})
 
-			var regions []string
+			var regions awslib.ResolvedRegions
 			if len(filtered) > 0 {
 				// The regions are resolved once for the whole organization, with
 				// a member account's config. The resolver remembers the outcome.
@@ -151,9 +151,9 @@ func (a *AWSOrg) initialize(ctx context.Context, log *clog.Logger, cfg *config.C
 					}
 					return registry.FetchersMap{}, nil
 				}
-				regions = resolved.Included
+				regions = resolved
 				for i := range filtered {
-					filtered[i].Config.Region = awslib.BaseRegion(filtered[i].Config.Region, regions)
+					filtered[i].Config.Region = awslib.BaseRegion(filtered[i].Config.Region, regions.Included)
 				}
 			}
 

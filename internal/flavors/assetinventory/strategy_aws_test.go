@@ -151,7 +151,7 @@ func fakeOrgAWSConfig(partition string, accounts []string, roleARNs *[]string) a
 type awsFetchersCall struct {
 	identity *cloud.Identity
 	cfg      awssdk.Config
-	regions  []string
+	regions  awslib.ResolvedRegions
 }
 
 type regionsTest struct {
@@ -165,8 +165,6 @@ type regionsTest struct {
 // its arguments.
 func newRegionsTest(t *testing.T, accountType string, regions []string, enabled ...string) *regionsTest {
 	t.Helper()
-	// A successful lookup seeds the process-global all-region cache.
-	t.Cleanup(awslib.ClearAllRegionCache)
 	rt := &regionsTest{}
 	rt.strategy = &strategy{
 		logger: testhelper.NewLogger(t),
@@ -178,7 +176,7 @@ func newRegionsTest(t *testing.T, accountType string, regions []string, enabled 
 			rt.lookups.Add(1)
 			return enabled, nil
 		}),
-		newAWSFetchers: func(_ context.Context, _ *clog.Logger, identity *cloud.Identity, cfg awssdk.Config, _ statushandler.StatusHandlerAPI, regions []string) []inventory.AssetFetcher {
+		newAWSFetchers: func(_ context.Context, _ *clog.Logger, identity *cloud.Identity, cfg awssdk.Config, _ statushandler.StatusHandlerAPI, regions awslib.ResolvedRegions) []inventory.AssetFetcher {
 			rt.calls = append(rt.calls, awsFetchersCall{identity: identity, cfg: cfg, regions: regions})
 			return []inventory.AssetFetcher{}
 		},
@@ -229,7 +227,7 @@ func TestInitSingleAccountFetchers_AppliesConfiguredRegions(t *testing.T) {
 	runCycles(t.Context(), fetchers, 2)
 
 	require.Len(t, rt.calls, 1)
-	assert.Equal(t, []string{"eu-west-1"}, rt.calls[0].regions)
+	assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false}, rt.calls[0].regions)
 	assert.Equal(t, "eu-west-1", rt.calls[0].cfg.Region)
 	assert.Equal(t, "111", rt.calls[0].identity.Account)
 	assert.Equal(t, int32(1), rt.lookups.Load())
@@ -242,7 +240,7 @@ func TestInitSingleAccountFetchers_NoConfiguredRegions(t *testing.T) {
 	rt.strategy.initSingleAccountFetchers(t.Context(), singleAccountSession(), statushandler.NewMockStatusHandlerAPI(t))
 
 	require.Len(t, rt.calls, 1)
-	assert.Nil(t, rt.calls[0].regions)
+	assert.Equal(t, awslib.ResolvedRegions{}, rt.calls[0].regions)
 	assert.Equal(t, "us-east-1", rt.calls[0].cfg.Region)
 	assert.Equal(t, int32(0), rt.lookups.Load())
 }
@@ -277,7 +275,7 @@ func TestInitOrgFetchers_AppliesConfiguredRegions(t *testing.T) {
 
 	require.Len(t, rt.calls, 2)
 	for _, call := range rt.calls {
-		assert.Equal(t, []string{"eu-west-1"}, call.regions)
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false}, call.regions)
 		assert.Equal(t, "eu-west-1", call.cfg.Region, "account %s", call.identity.Account)
 	}
 	assert.Equal(t, int32(1), rt.lookups.Load(), "the enabled regions are looked up once in total")
@@ -301,7 +299,7 @@ func TestInitOrgFetchers_NoConfiguredRegions(t *testing.T) {
 
 	require.Len(t, rt.calls, 2)
 	for _, call := range rt.calls {
-		assert.Nil(t, call.regions)
+		assert.Equal(t, awslib.ResolvedRegions{}, call.regions)
 		assert.Equal(t, awslib.DefaultRegion, call.cfg.Region, "account %s", call.identity.Account)
 	}
 	assert.Equal(t, int32(0), rt.lookups.Load())
@@ -342,9 +340,48 @@ func TestInitOrgFetchers_RegionNotEnabledInLookupAccountIsUnverified(t *testing.
 
 	require.Len(t, rt.calls, 2)
 	for _, call := range rt.calls {
-		assert.Equal(t, []string{"af-south-1", "me-south-1"}, call.regions, "the list as typed")
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"af-south-1", "me-south-1"}, Unverified: true}, call.regions, "the list as typed")
 	}
 	assert.False(t, rt.strategy.regionResolver.SingleAccount)
 	assert.Equal(t, int32(2), rt.lookups.Load(), "one lookup per listed region, remembered")
+	sh.AssertNotCalled(t, "Degraded", mock.Anything)
+}
+
+// deniedResolver returns a resolver whose every lookup fails the way EC2
+// answers when IAM or an SCP denies DescribeRegions, and counts the lookups.
+func deniedResolver(rt *regionsTest) *awslib.RegionResolver {
+	return awslib.NewRegionResolverWithLookup(func(context.Context, awssdk.Config) ([]string, error) {
+		rt.lookups.Add(1)
+		return nil, &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "You are not authorized to perform this operation."}
+	})
+}
+
+func TestInitSingleAccountFetchers_DeniedLookupIsUnverified(t *testing.T) {
+	rt := newRegionsTest(t, config.SingleAccount, []string{"eu-west-1"})
+	rt.strategy.regionResolver = deniedResolver(rt)
+	sh := statushandler.NewMockStatusHandlerAPI(t)
+
+	fetchers := rt.strategy.initSingleAccountFetchers(t.Context(), singleAccountSession(), sh)
+	runCycles(t.Context(), fetchers, 2)
+
+	require.Len(t, rt.calls, 1)
+	assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: true}, rt.calls[0].regions)
+	assert.Equal(t, "eu-west-1", rt.calls[0].cfg.Region)
+	assert.Equal(t, int32(1), rt.lookups.Load())
+	sh.AssertNotCalled(t, "Degraded", mock.Anything)
+}
+
+func TestInitOrgFetchers_DeniedLookupIsUnverified(t *testing.T) {
+	rt := newRegionsTest(t, config.OrganizationAccount, []string{"eu-west-1"})
+	rt.strategy.regionResolver = deniedResolver(rt)
+	sh := statushandler.NewMockStatusHandlerAPI(t)
+
+	runOrgRegionsTest(t, rt, sh, 2)
+
+	require.Len(t, rt.calls, 2)
+	for _, call := range rt.calls {
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: true}, call.regions, "account %s", call.identity.Account)
+	}
+	assert.Equal(t, int32(1), rt.lookups.Load(), "the denied lookup is remembered")
 	sh.AssertNotCalled(t, "Degraded", mock.Anything)
 }

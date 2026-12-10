@@ -20,9 +20,7 @@ package awslib
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -57,55 +55,8 @@ func CurrentRegionSelector() RegionsSelector {
 	return newCachedRegionSelector(&currentRegionSelector{}, "CurrentRegionSelectorCache", currentRegionCacheTTL)
 }
 
-const allRegionCacheKey = "AllRegionSelectorCache"
-
 func AllRegionSelector() RegionsSelector {
-	return newCachedRegionSelector(&allRegionSelector{}, allRegionCacheKey, allRegionCacheTTL)
-}
-
-// allRegionCacheUnverified is true while the all-region cache may hold a
-// configured region list that was never checked against the account, rather
-// than the account's enabled regions.
-var allRegionCacheUnverified atomic.Bool
-
-// storeAllRegionCache stores a copy of regions under the key AllRegionSelector
-// reads, with its TTL, and waits for the buffered write so the next read sees
-// it.
-func storeAllRegionCache(regions []string) bool {
-	ok := newCachedRegionSelector(nil, allRegionCacheKey, allRegionCacheTTL).setCache(slices.Clone(regions))
-	ristrettoCache.Wait()
-	return ok
-}
-
-// seedUnverifiedAllRegionCache seeds the all-region cache with regions, a
-// configured list that was not checked against the account; such an entry is
-// removed by the next resolve.
-func seedUnverifiedAllRegionCache(regions []string) bool {
-	ok := storeAllRegionCache(regions)
-	allRegionCacheUnverified.Store(true)
-	return ok
-}
-
-// seedVerifiedAllRegionCache seeds the all-region cache with regions that were
-// checked against the account. The unverified marker is cleared only when the
-// write succeeded.
-func seedVerifiedAllRegionCache(regions []string) bool {
-	ok := storeAllRegionCache(regions)
-	if ok {
-		allRegionCacheUnverified.Store(false)
-	}
-	return ok
-}
-
-// ClearAllRegionCache removes the cached result of AllRegionSelector and waits
-// for the removal to apply, so the next AllRegionSelector call looks the
-// regions up again. It is meant for tests, which share the process-global
-// cache, and for the region resolver, which uses it to drop a region list it
-// seeded without verifying it.
-func ClearAllRegionCache() {
-	ristrettoCache.Del(allRegionCacheKey)
-	ristrettoCache.Wait()
-	allRegionCacheUnverified.Store(false)
+	return newCachedRegionSelector(&allRegionSelector{}, "AllRegionSelectorCache", allRegionCacheTTL)
 }
 
 type cachedRegions struct {
@@ -131,8 +82,14 @@ func newCachedRegionSelector(selector RegionsSelector, cache string, keep time.D
 func (s *cachedRegionSelector) Regions(ctx context.Context, cfg aws.Config) ([]string, error) {
 	log := clog.NewLogger("aws")
 
+	key, err := s.cacheKey(ctx, cfg)
+	if err != nil {
+		log.Errorf("Failed getting credentials for regions cache: %v", err)
+		return nil, err
+	}
+
 	// Make sure that consequent calls to the function will keep trying to retrieve the regions list until it succeeds.
-	cachedObject := s.getCache()
+	cachedObject := s.getCache(key)
 	if cachedObject != nil {
 		return cachedObject, nil
 	}
@@ -141,30 +98,44 @@ func (s *cachedRegionSelector) Regions(ctx context.Context, cfg aws.Config) ([]s
 	defer s.lock.Unlock()
 	log.Debug("RegionsSelector starting to retrieve regions")
 	var output []string
-	output, err := s.client.Regions(ctx, cfg)
+	output, err = s.client.Regions(ctx, cfg)
 	if err != nil {
 		log.Errorf("Failed getting regions: %v", err)
 		return nil, err
 	}
 
-	if !s.setCache(output) {
+	if !s.setCache(key, output) {
 		log.Errorf("Failed setting regions cache")
 	}
 	return output, nil
 }
 
-func (s *cachedRegionSelector) setCache(list []string) bool {
+// cacheKey scopes the cache to the credentials, because each account (organization member) has its own enabled regions.
+func (s *cachedRegionSelector) cacheKey(ctx context.Context, cfg aws.Config) (string, error) {
+	if cfg.Credentials == nil {
+		return s.key, nil
+	}
+
+	creds, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	return s.key + "-" + creds.AccessKeyID, nil
+}
+
+func (s *cachedRegionSelector) setCache(key string, list []string) bool {
 	cache := &cachedRegions{
 		regions: list,
 	}
 
-	return ristrettoCache.SetWithTTL(s.key, cache, 1, s.keep)
+	return ristrettoCache.SetWithTTL(key, cache, 1, s.keep)
 }
 
-func (s *cachedRegionSelector) getCache() []string {
+func (s *cachedRegionSelector) getCache(key string) []string {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
-	cachedObject, ok := ristrettoCache.Get(s.key)
+	cachedObject, ok := ristrettoCache.Get(key)
 	if !ok {
 		return nil
 	}

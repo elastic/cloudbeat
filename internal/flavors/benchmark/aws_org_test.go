@@ -618,7 +618,7 @@ func mockIdentityProviderAlreadyCloudbeatRoot() awslib.IdentityProviderGetter {
 // orgFetchersCall records one call of the organization fetcher factory.
 type orgFetchersCall struct {
 	accounts []preset.AwsAccount
-	regions  []string
+	regions  awslib.ResolvedRegions
 }
 
 type orgRegionsTest struct {
@@ -632,8 +632,6 @@ type orgRegionsTest struct {
 // factory that records its arguments.
 func newOrgRegionsTest(t *testing.T, statusHandler statushandler.StatusHandlerAPI, enabled ...string) *orgRegionsTest {
 	t.Helper()
-	// A successful lookup seeds the process-global all-region cache.
-	t.Cleanup(awslib.ClearAllRegionCache)
 	ot := &orgRegionsTest{org: nil, calls: nil, lookups: atomic.Int32{}}
 	ot.org = &AWSOrg{
 		IAMProvider:       getMockIAMRoleGetter(nil),
@@ -646,7 +644,7 @@ func newOrgRegionsTest(t *testing.T, statusHandler statushandler.StatusHandlerAP
 			ot.lookups.Add(1)
 			return enabled, nil
 		}),
-		newOrgFetchers: func(_ context.Context, _ *clog.Logger, _ chan fetching.ResourceInfo, accounts []preset.AwsAccount, _ map[string]registry.FetchersMap, _ statushandler.StatusHandlerAPI, regions []string) map[string]registry.FetchersMap {
+		newOrgFetchers: func(_ context.Context, _ *clog.Logger, _ chan fetching.ResourceInfo, accounts []preset.AwsAccount, _ map[string]registry.FetchersMap, _ statushandler.StatusHandlerAPI, regions awslib.ResolvedRegions) map[string]registry.FetchersMap {
 			ot.calls = append(ot.calls, orgFetchersCall{accounts: accounts, regions: regions})
 			return map[string]registry.FetchersMap{}
 		},
@@ -677,13 +675,32 @@ func TestAWSOrg_Initialize_AppliesConfiguredRegions(t *testing.T) {
 
 	require.Len(t, ot.calls, 2)
 	for _, call := range ot.calls {
-		assert.Equal(t, []string{"eu-west-1"}, call.regions)
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false}, call.regions)
 		require.Len(t, call.accounts, 2)
 		for _, account := range call.accounts {
 			assert.Equal(t, "eu-west-1", account.Config.Region, "account %s", account.Identity.Account)
 		}
 	}
 	assert.Equal(t, int32(1), ot.lookups.Load(), "the enabled regions are looked up once in total")
+}
+
+func TestAWSOrg_Initialize_DeniedLookupIsUnverified(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	// No degraded status is expected: the mock fails the test on any call.
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t))
+	ot.org.RegionResolver = awslib.NewRegionResolverWithLookup(func(ctx context.Context, cfg aws.Config) ([]string, error) {
+		ot.lookups.Add(1)
+		return regionLookupDenied(ctx, cfg)
+	})
+	ot.run(t, []string{"eu-west-1"}, 2)
+
+	require.Len(t, ot.calls, 2)
+	for _, call := range ot.calls {
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: true}, call.regions)
+		require.Len(t, call.accounts, 2)
+	}
+	assert.Equal(t, int32(1), ot.lookups.Load(), "the denied lookup is remembered")
 }
 
 func TestAWSOrg_Initialize_NoUsableRegionsIsDegraded(t *testing.T) {
@@ -708,7 +725,7 @@ func TestAWSOrg_Initialize_NoConfiguredRegions(t *testing.T) {
 	ot.run(t, nil, 1)
 
 	require.Len(t, ot.calls, 1)
-	assert.Nil(t, ot.calls[0].regions)
+	assert.Equal(t, awslib.ResolvedRegions{}, ot.calls[0].regions)
 	require.Len(t, ot.calls[0].accounts, 2)
 	for _, account := range ot.calls[0].accounts {
 		assert.Equal(t, "us-east-1", account.Config.Region, "account %s", account.Identity.Account)
@@ -749,7 +766,6 @@ func TestAWSOrg_regionLookupAccount(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Cleanup(awslib.ClearAllRegionCache)
 			got := regionLookupAccount(tt.accounts, management)
 			assert.Equal(t, tt.want, got.Identity.Account)
 
@@ -866,7 +882,7 @@ func TestAWSOrg_Initialize_RegionNotEnabledInLookupAccountIsUnverified(t *testin
 
 	require.Len(t, ot.calls, 2)
 	for _, call := range ot.calls {
-		assert.Equal(t, []string{"af-south-1", "me-south-1"}, call.regions, "the list as typed")
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"af-south-1", "me-south-1"}, Unverified: true}, call.regions, "the list as typed")
 		require.Len(t, call.accounts, 2)
 	}
 	assert.False(t, resolver.SingleAccount)

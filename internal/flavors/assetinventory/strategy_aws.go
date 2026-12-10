@@ -92,7 +92,7 @@ func (s *strategy) initSingleAccountFetchers(ctx context.Context, session *awsSe
 		return s.noUsableRegionsFetchers(err, statusHandler)
 	}
 	session.config.Region = awslib.BaseRegion(session.config.Region, resolved.Included)
-	return s.awsFetchersFactory()(ctx, s.logger, session.identity, session.config, statusHandler, resolved.Included)
+	return s.awsFetchersFactory()(ctx, s.logger, session.identity, session.config, statusHandler, resolved)
 }
 
 func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, statusHandler statushandler.StatusHandlerAPI) ([]inventory.AssetFetcher, error) {
@@ -131,7 +131,7 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 			return s.noUsableRegionsFetchers(err, statusHandler), nil
 		}
 		assumedRoleConfig.Region = awslib.BaseRegion(assumedRoleConfig.Region, resolved.Included)
-		accountFetchers := s.awsFetchersFactory()(ctx, s.logger, &identity, assumedRoleConfig, statusHandler, resolved.Included)
+		accountFetchers := s.awsFetchersFactory()(ctx, s.logger, &identity, assumedRoleConfig, statusHandler, resolved)
 		fetchers = append(fetchers, accountFetchers...)
 	}
 
@@ -155,7 +155,7 @@ func (s *strategy) resolveRegions(ctx context.Context, cfg awssdk.Config, single
 	return resolved, err
 }
 
-func (s *strategy) awsFetchersFactory() func(context.Context, *clog.Logger, *cloud.Identity, awssdk.Config, statushandler.StatusHandlerAPI, []string) []inventory.AssetFetcher {
+func (s *strategy) awsFetchersFactory() func(context.Context, *clog.Logger, *cloud.Identity, awssdk.Config, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) []inventory.AssetFetcher {
 	if s.newAWSFetchers != nil {
 		return s.newAWSFetchers
 	}

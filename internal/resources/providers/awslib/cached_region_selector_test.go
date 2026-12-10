@@ -24,9 +24,8 @@ import (
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/stretchr/testify/assert"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/stretchr/testify/mock"
-	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
@@ -42,29 +41,6 @@ func TestCachedRegionSelectorTestSuite(t *testing.T) {
 	s := new(CachedRegionSelectorTestSuite)
 
 	suite.Run(t, s)
-}
-
-func TestClearAllRegionCache(t *testing.T) {
-	t.Cleanup(ClearAllRegionCache)
-	require.True(t, seedUnverifiedAllRegionCache([]string{"eu-west-1"}))
-	require.True(t, allRegionCacheUnverified.Load())
-
-	ClearAllRegionCache()
-
-	_, ok := ristrettoCache.Get(allRegionCacheKey)
-	assert.False(t, ok, "the all-region cache entry is removed")
-	assert.False(t, allRegionCacheUnverified.Load(), "the unverified mark is cleared")
-}
-
-func TestSeedAllRegionCache_VerifiedSeedClearsUnverifiedMark(t *testing.T) {
-	t.Cleanup(ClearAllRegionCache)
-	require.True(t, seedUnverifiedAllRegionCache([]string{"eu-west-1"}))
-	require.True(t, seedVerifiedAllRegionCache([]string{"eu-west-1", "us-east-1"}))
-
-	assert.False(t, allRegionCacheUnverified.Load())
-	cached, ok := ristrettoCache.Get(allRegionCacheKey)
-	require.True(t, ok)
-	assert.Equal(t, []string{"eu-west-1", "us-east-1"}, cached.regions)
 }
 
 func (s *CachedRegionSelectorTestSuite) initTest() (*cachedRegionSelector, *MockRegionsSelector) {
@@ -150,6 +126,30 @@ func (s *CachedRegionSelectorTestSuite) TestCachedRegionSelector_CacheEvictionFl
 	s.Require().NoError(err)
 	s.Equal([]string{usRegion, euRegion}, result)
 	mocked.AssertNumberOfCalls(s.T(), "Regions", 3)
+}
+
+func (s *CachedRegionSelectorTestSuite) TestCachedRegionSelector_CachePerAccount() {
+	selector, mocked := s.initTest()
+	accountA := awssdk.Config{Credentials: credentials.NewStaticCredentialsProvider("AKID-A", "secret", "")}
+	accountB := awssdk.Config{Credentials: credentials.NewStaticCredentialsProvider("AKID-B", "secret", "")}
+	mocked.EXPECT().Regions(mock.Anything, accountA).Return([]string{usRegion}, nil).Once()
+	mocked.EXPECT().Regions(mock.Anything, accountB).Return([]string{usRegion, euRegion}, nil).Once()
+	t := s.T()
+
+	result, err := selector.Regions(t.Context(), accountA)
+	s.Require().NoError(err)
+	s.Equal([]string{usRegion}, result)
+	time.Sleep(10 * time.Millisecond)
+
+	result, err = selector.Regions(t.Context(), accountB)
+	s.Require().NoError(err)
+	s.Equal([]string{usRegion, euRegion}, result)
+	time.Sleep(10 * time.Millisecond)
+
+	result, err = selector.Regions(t.Context(), accountA)
+	s.Require().NoError(err)
+	s.Equal([]string{usRegion}, result)
+	mocked.AssertNumberOfCalls(s.T(), "Regions", 2)
 }
 
 func (s *CachedRegionSelectorTestSuite) TestCachedRegionSelector_FirstFail() {

@@ -20,6 +20,8 @@ package awsfetcher
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -45,33 +47,65 @@ import (
 // reports three enabled regions, runs every fetcher once and checks that no
 // request is sent to a region outside the configured list.
 func TestNew_OnlyCallsConfiguredRegions(t *testing.T) {
-	// The fetchers look the regions up through the process-global all-region
-	// cache: start from an empty one and leave it empty.
-	awslib.ClearAllRegionCache()
-	t.Cleanup(awslib.ClearAllRegionCache)
+	requests := runAgainstFakeAWS(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false})
+
+	require.NotEmpty(t, requests, "the fetchers must send requests")
+	for _, r := range requests {
+		assert.Equal(t, "eu-west-1", r.region, "%s request sent to a region outside the configured list", r.operation)
+	}
+}
+
+// TestNew_UnverifiedRegionsAreNotLookedUp is the unverified twin of
+// TestNew_OnlyCallsConfiguredRegions: the enabled regions could not be looked
+// up, so the fetchers must not send DescribeRegions and must send requests to
+// the listed regions only, even one the fake AWS does not report as enabled.
+func TestNew_UnverifiedRegionsAreNotLookedUp(t *testing.T) {
+	listed := []string{"eu-west-1", "me-south-1"}
+	requests := runAgainstFakeAWS(t, awslib.ResolvedRegions{Included: listed, Unverified: true})
+
+	require.NotEmpty(t, requests, "the fetchers must send requests")
+	seen := map[string]bool{}
+	for _, r := range requests {
+		assert.NotEqual(t, "DescribeRegions", r.operation, "DescribeRegions sent from %s", r.region)
+		assert.Contains(t, listed, r.region, "%s request sent to a region outside the configured list", r.operation)
+		seen[r.region] = true
+	}
+	assert.True(t, seen["me-south-1"], "the listed region not reported as enabled is scanned")
+}
+
+// fakeRequest is one request the fetchers sent to the fake AWS.
+type fakeRequest struct {
+	region    string
+	operation string
+}
+
+// runAgainstFakeAWS builds the fetchers for regions against a fake AWS, runs
+// every fetcher once and returns the requests they sent. Each call uses its own
+// credentials, so the process-global regions cache, which is kept per access
+// key, holds nothing for it.
+func runAgainstFakeAWS(t *testing.T, regions awslib.ResolvedRegions) []fakeRequest {
+	t.Helper()
 	var (
-		mu   sync.Mutex
-		seen = map[string]int{}
+		mu       sync.Mutex
+		requests []fakeRequest
 	)
-	cfg := fakeAWSConfig("eu-west-1", func(region string) {
+	accessKey := fmt.Sprintf("AKIATEST%d", time.Now().UnixNano())
+	cfg := fakeAWSConfig("eu-west-1", accessKey, func(region, operation string) {
 		mu.Lock()
 		defer mu.Unlock()
-		seen[region]++
+		requests = append(requests, fakeRequest{region: region, operation: operation})
 	})
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	fetchers := New(ctx, testhelper.NewLogger(t), &cloud.Identity{Account: "123", Partition: "aws"}, cfg, statushandler.NOOP{}, []string{"eu-west-1"})
+	fetchers := New(ctx, testhelper.NewLogger(t), &cloud.Identity{Account: "123", Partition: "aws"}, cfg, statushandler.NOOP{}, regions)
 	require.NotEmpty(t, fetchers)
 	runFetchersOnce(ctx, fetchers)
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.NotEmpty(t, seen, "the fetchers must send requests")
-	for region := range seen {
-		assert.Equal(t, "eu-west-1", region, "request sent to a region outside the configured list")
-	}
+	return slices.Clone(requests)
 }
 
 func runFetchersOnce(ctx context.Context, fetchers []inventory.AssetFetcher) {
@@ -93,15 +127,15 @@ type fakeInputKey struct{}
 
 // fakeAWSConfig returns an aws.Config in region whose requests never reach AWS.
 // EC2 DescribeRegions answers three enabled regions; every other call fails.
-// onRequest is called with the region of every request.
-func fakeAWSConfig(region string, onRequest func(region string)) awssdk.Config {
+// onRequest is called with the region and operation name of every request.
+func fakeAWSConfig(region, accessKey string, onRequest func(region, operation string)) awssdk.Config {
 	keepInput := middleware.InitializeMiddlewareFunc("fakeAWSInput",
 		func(ctx context.Context, in middleware.InitializeInput, next middleware.InitializeHandler) (middleware.InitializeOutput, middleware.Metadata, error) {
 			return next.HandleInitialize(middleware.WithStackValue(ctx, fakeInputKey{}, in.Parameters), in)
 		})
 	answer := middleware.FinalizeMiddlewareFunc("fakeAWSAnswer",
 		func(ctx context.Context, _ middleware.FinalizeInput, _ middleware.FinalizeHandler) (middleware.FinalizeOutput, middleware.Metadata, error) {
-			onRequest(awsmiddleware.GetRegion(ctx))
+			onRequest(awsmiddleware.GetRegion(ctx), awsmiddleware.GetOperationName(ctx))
 			if _, ok := middleware.GetStackValue(ctx, fakeInputKey{}).(*ec2.DescribeRegionsInput); ok {
 				out := &ec2.DescribeRegionsOutput{}
 				for _, r := range []string{"ap-south-1", "eu-west-1", "us-east-1"} {
@@ -114,7 +148,7 @@ func fakeAWSConfig(region string, onRequest func(region string)) awssdk.Config {
 
 	return awssdk.Config{
 		Region:      region,
-		Credentials: awssdk.NewCredentialsCache(credentials.NewStaticCredentialsProvider("AKIATEST", "secret", "")),
+		Credentials: awssdk.NewCredentialsCache(credentials.NewStaticCredentialsProvider(accessKey, "secret", "")),
 		APIOptions: []func(*middleware.Stack) error{
 			func(stack *middleware.Stack) error {
 				if err := stack.Initialize.Add(keepInput, middleware.Before); err != nil {

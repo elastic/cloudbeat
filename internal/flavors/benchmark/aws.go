@@ -46,7 +46,7 @@ type AWS struct {
 	RegionResolver *awslib.RegionResolver
 
 	// newFetchers builds the fetchers. A nil value means preset.NewCisAwsFetchers.
-	newFetchers func(context.Context, *clog.Logger, awssdk.Config, chan fetching.ResourceInfo, *cloud.Identity, statushandler.StatusHandlerAPI, []string) registry.FetchersMap
+	newFetchers func(context.Context, *clog.Logger, awssdk.Config, chan fetching.ResourceInfo, *cloud.Identity, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) registry.FetchersMap
 }
 
 func (a *AWS) NewBenchmark(ctx context.Context, log *clog.Logger, cfg *config.Config) (builder.Benchmark, error) {
@@ -109,7 +109,7 @@ func (a *AWS) initialize(ctx context.Context, log *clog.Logger, cfg *config.Conf
 
 	return registry.NewRegistry(
 		log,
-		registry.WithFetchersMap(newFetchers(ctx, log, *awsConfig, ch, awsIdentity, a.StatusHandler, resolved.Included)),
+		registry.WithFetchersMap(newFetchers(ctx, log, *awsConfig, ch, awsIdentity, a.StatusHandler, resolved)),
 	), cloud.NewDataProvider(cloud.WithAccount(*awsIdentity)), nil, nil
 }
 

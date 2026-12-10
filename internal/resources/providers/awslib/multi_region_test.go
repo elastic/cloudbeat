@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
 )
@@ -107,10 +108,13 @@ func TestMultiRegionWrapper_NewMultiRegionClients_Regions(t *testing.T) {
 		selectorErr  error
 		selected     []string
 		regions      []string
+		unverified   bool
 		cfgRegion    string
 		wantKeys     []string
 		wantNotBuilt []string
 		wantWarning  bool
+		// wantNoLookup is true when the selector must not be called.
+		wantNoLookup bool
 	}{
 		{
 			name:         "keeps only the configured regions",
@@ -132,12 +136,41 @@ func TestMultiRegionWrapper_NewMultiRegionClients_Regions(t *testing.T) {
 			wantKeys:    []string{euRegion},
 		},
 		{
+			name:        "selector failure with several configured regions keeps every configured region",
+			selectorErr: errors.New("AuthFailure"),
+			regions:     []string{"af-south-1", euRegion},
+			cfgRegion:   "af-south-1",
+			wantKeys:    []string{"af-south-1", euRegion},
+		},
+		{
+			name:        "selector failure without configured regions falls back to the config region",
+			selectorErr: errors.New("fail to query endpoint"),
+			cfgRegion:   usRegion,
+			wantKeys:    []string{usRegion},
+		},
+		{
 			name:         "no overlap yields an empty map and a warning",
 			selected:     []string{usRegion},
 			regions:      []string{euRegion},
 			wantKeys:     []string{},
 			wantNotBuilt: []string{usRegion},
 			wantWarning:  true,
+		},
+		{
+			name:         "unverified regions are used as given without a lookup",
+			selected:     []string{usRegion},
+			regions:      []string{euRegion, apRegion},
+			unverified:   true,
+			cfgRegion:    euRegion,
+			wantKeys:     []string{euRegion, apRegion},
+			wantNotBuilt: []string{usRegion},
+			wantNoLookup: true,
+		},
+		{
+			name:       "unverified without regions looks the regions up",
+			selected:   allThree,
+			unverified: true,
+			wantKeys:   allThree,
 		},
 	}
 
@@ -157,31 +190,41 @@ func TestMultiRegionWrapper_NewMultiRegionClients_Regions(t *testing.T) {
 			}
 
 			log, observed := testhelper.NewObserverLogger(t)
-			f := MultiRegionClientFactory[string]{Regions: tt.regions}
+			f := MultiRegionClientFactory[string]{Regions: tt.regions, RegionsUnverified: tt.unverified}
 			clients := f.NewMultiRegionClients(t.Context(), selector, aws.Config{Region: tt.cfgRegion}, factory, log).GetMultiRegionsClientMap()
 
 			assert.ElementsMatch(t, tt.wantKeys, lo.Keys(clients))
+			for region, client := range clients {
+				assert.Equal(t, region, client, "the client is built for its region")
+			}
+			if tt.wantNoLookup {
+				selector.AssertNotCalled(t, "Regions", mock.Anything, mock.Anything)
+			} else {
+				selector.AssertNumberOfCalls(t, "Regions", 1)
+			}
 			for _, region := range tt.wantNotBuilt {
 				assert.NotContains(t, built, region)
 			}
-
-			warnings := 0
-			for _, entry := range observed.All() {
-				if entry.Level == zapcore.WarnLevel {
-					warnings++
-					assert.Contains(t, entry.Message, "None of the configured regions")
-					for _, region := range tt.regions {
-						assert.Contains(t, entry.Message, region)
-					}
-				}
-			}
-			if tt.wantWarning {
-				assert.Equal(t, 1, warnings)
-			} else {
-				assert.Zero(t, warnings)
-			}
+			assertConfiguredRegionsWarnings(t, observed, tt.regions, lo.Ternary(tt.wantWarning, 1, 0))
 		})
 	}
+}
+
+// assertConfiguredRegionsWarnings checks that want warnings were logged, each a
+// "none of the configured regions" warning naming every region.
+func assertConfiguredRegionsWarnings(t *testing.T, observed *observer.ObservedLogs, regions []string, want int) {
+	t.Helper()
+	warnings := 0
+	for _, entry := range observed.All() {
+		if entry.Level == zapcore.WarnLevel {
+			warnings++
+			assert.Contains(t, entry.Message, "None of the configured regions")
+			for _, region := range regions {
+				assert.Contains(t, entry.Message, region)
+			}
+		}
+	}
+	assert.Equal(t, want, warnings)
 }
 
 func TestMultiRegionFetch(t *testing.T) {

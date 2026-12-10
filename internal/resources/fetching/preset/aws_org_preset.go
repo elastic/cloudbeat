@@ -27,6 +27,7 @@ import (
 	"github.com/elastic/cloudbeat/internal/infra/clog"
 	"github.com/elastic/cloudbeat/internal/resources/fetching"
 	"github.com/elastic/cloudbeat/internal/resources/fetching/registry"
+	"github.com/elastic/cloudbeat/internal/resources/providers/awslib"
 	"github.com/elastic/cloudbeat/internal/statushandler"
 )
 
@@ -61,12 +62,12 @@ func (w *wrapResource) GetElasticCommonData() (map[string]any, error) {
 	return w.wrapped.GetElasticCommonData()
 }
 
-func NewCisAwsOrganizationFetchers(ctx context.Context, log *clog.Logger, rootCh chan fetching.ResourceInfo, accounts []AwsAccount, cache map[string]registry.FetchersMap, statusHandler statushandler.StatusHandlerAPI, regions []string) map[string]registry.FetchersMap {
+func NewCisAwsOrganizationFetchers(ctx context.Context, log *clog.Logger, rootCh chan fetching.ResourceInfo, accounts []AwsAccount, cache map[string]registry.FetchersMap, statusHandler statushandler.StatusHandlerAPI, regions awslib.ResolvedRegions) map[string]registry.FetchersMap {
 	return newCisAwsOrganizationFetchers(ctx, log, rootCh, accounts, cache, NewCisAwsFetchers, statusHandler, regions)
 }
 
 // awsFactory is the same function type as NewCisAwsFetchers, and it's used to mock the function in tests
-type awsFactory func(context.Context, *clog.Logger, aws.Config, chan fetching.ResourceInfo, *cloud.Identity, statushandler.StatusHandlerAPI, []string) registry.FetchersMap
+type awsFactory func(context.Context, *clog.Logger, aws.Config, chan fetching.ResourceInfo, *cloud.Identity, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) registry.FetchersMap
 
 func newCisAwsOrganizationFetchers(
 	ctx context.Context,
@@ -76,7 +77,7 @@ func newCisAwsOrganizationFetchers(
 	cache map[string]registry.FetchersMap,
 	factory awsFactory,
 	statusHandler statushandler.StatusHandlerAPI,
-	regions []string,
+	regions awslib.ResolvedRegions,
 ) map[string]registry.FetchersMap {
 	seen := make(map[string]bool)
 	for key := range cache {

@@ -44,20 +44,20 @@ import (
 	"github.com/elastic/cloudbeat/internal/statushandler"
 )
 
-func NewCisAwsFetchers(ctx context.Context, log *clog.Logger, cfg aws.Config, ch chan fetching.ResourceInfo, identity *cloud.Identity, statusHandler statushandler.StatusHandlerAPI, regions []string) registry.FetchersMap {
+func NewCisAwsFetchers(ctx context.Context, log *clog.Logger, cfg aws.Config, ch chan fetching.ResourceInfo, identity *cloud.Identity, statusHandler statushandler.StatusHandlerAPI, regions awslib.ResolvedRegions) registry.FetchersMap {
 	log.Infof("Initializing AWS fetchers for account: '%s'", identity.Account)
 
 	m := make(registry.FetchersMap)
-	iamProvider := iam.NewIAMProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[iam.AccessAnalyzerClient]{Regions: regions})
+	iamProvider := iam.NewIAMProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[iam.AccessAnalyzerClient]{Regions: regions.Included, RegionsUnverified: regions.Unverified})
 	iamFetcher := fetchers.NewIAMFetcher(log, iamProvider, ch, identity, statusHandler)
 	m[fetching.IAMType] = registry.RegisteredFetcher{Fetcher: iamFetcher}
 
-	kmsProvider := kms.NewKMSProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[kms.Client]{Regions: regions})
+	kmsProvider := kms.NewKMSProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[kms.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified})
 	kmsFetcher := fetchers.NewKMSFetcher(log, kmsProvider, ch, statusHandler)
 	m[fetching.KmsType] = registry.RegisteredFetcher{Fetcher: kmsFetcher}
 
-	loggingProvider := logging.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[cloudtrail.Client]{Regions: regions}, &awslib.MultiRegionClientFactory[s3.Client]{Regions: regions}, identity.Account)
-	configserviceProvider := configservice.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[configservice.Client]{Regions: regions}, identity.Account)
+	loggingProvider := logging.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[cloudtrail.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified}, &awslib.MultiRegionClientFactory[s3.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified}, identity.Account)
+	configserviceProvider := configservice.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[configservice.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified}, identity.Account)
 	loggingFetcher := fetchers.NewLoggingFetcher(log, loggingProvider, configserviceProvider, ch, identity, statusHandler)
 	m[fetching.TrailType] = registry.RegisteredFetcher{Fetcher: loggingFetcher}
 
@@ -65,25 +65,25 @@ func NewCisAwsFetchers(ctx context.Context, log *clog.Logger, cfg aws.Config, ch
 		ctx,
 		log,
 		cfg,
-		&awslib.MultiRegionClientFactory[cloudtrail.Client]{Regions: regions},
-		&awslib.MultiRegionClientFactory[cloudwatch.Client]{Regions: regions},
-		&awslib.MultiRegionClientFactory[logs.Client]{Regions: regions},
-		&awslib.MultiRegionClientFactory[sns.Client]{Regions: regions},
+		&awslib.MultiRegionClientFactory[cloudtrail.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified},
+		&awslib.MultiRegionClientFactory[cloudwatch.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified},
+		&awslib.MultiRegionClientFactory[logs.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified},
+		&awslib.MultiRegionClientFactory[sns.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified},
 	)
 
-	securityHubProvider := securityhub.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[securityhub.Client]{Regions: regions}, identity.Account)
+	securityHubProvider := securityhub.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[securityhub.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified}, identity.Account)
 	monitoringFetcher := fetchers.NewMonitoringFetcher(log, monitoringProvider, securityHubProvider, ch, identity, statusHandler)
 	m[fetching.AwsMonitoringType] = registry.RegisteredFetcher{Fetcher: monitoringFetcher}
 
-	ec2Provider := ec2.NewEC2Provider(ctx, log, identity.Account, cfg, &awslib.MultiRegionClientFactory[ec2.Client]{Regions: regions})
+	ec2Provider := ec2.NewEC2Provider(ctx, log, identity.Account, cfg, &awslib.MultiRegionClientFactory[ec2.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified})
 	networkFetcher := fetchers.NewNetworkFetcher(log, ec2Provider, ch, statusHandler)
 	m[fetching.EC2NetworkingType] = registry.RegisteredFetcher{Fetcher: networkFetcher}
 
-	rdsProvider := rds.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[rds.Client]{Regions: regions}, ec2Provider)
+	rdsProvider := rds.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[rds.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified}, ec2Provider)
 	rdsFetcher := fetchers.NewRdsFetcher(log, rdsProvider, ch, statusHandler)
 	m[fetching.RdsType] = registry.RegisteredFetcher{Fetcher: rdsFetcher}
 
-	s3Provider := s3.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[s3.Client]{Regions: regions}, identity.Account)
+	s3Provider := s3.NewProvider(ctx, log, cfg, &awslib.MultiRegionClientFactory[s3.Client]{Regions: regions.Included, RegionsUnverified: regions.Unverified}, identity.Account)
 	s3Fetcher := fetchers.NewS3Fetcher(log, s3Provider, ch)
 	m[fetching.S3Type] = registry.RegisteredFetcher{Fetcher: s3Fetcher}
 

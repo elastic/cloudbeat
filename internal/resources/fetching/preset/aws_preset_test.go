@@ -27,11 +27,12 @@ import (
 
 	"github.com/elastic/cloudbeat/internal/dataprovider/providers/cloud"
 	"github.com/elastic/cloudbeat/internal/resources/fetching"
+	"github.com/elastic/cloudbeat/internal/resources/providers/awslib"
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
 	"github.com/elastic/cloudbeat/internal/statushandler"
 )
 
-func TestNewCisAwsFetchers_NilRegionsKeepsFetchers(t *testing.T) {
+func TestNewCisAwsFetchers_NoRegionsKeepsFetchers(t *testing.T) {
 	testhelper.SkipLong(t)
 
 	cfg := aws.Config{
@@ -46,7 +47,7 @@ func TestNewCisAwsFetchers_NilRegionsKeepsFetchers(t *testing.T) {
 		make(chan fetching.ResourceInfo),
 		&cloud.Identity{Account: "test-account"},
 		statushandler.NewMockStatusHandlerAPI(t),
-		nil,
+		awslib.ResolvedRegions{},
 	)
 
 	assert.ElementsMatch(t, []string{

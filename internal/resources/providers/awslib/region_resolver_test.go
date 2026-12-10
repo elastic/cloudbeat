@@ -25,7 +25,6 @@ import (
 	"net/url"
 	"sync"
 	"testing"
-	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
@@ -107,28 +106,9 @@ func apiError(code string) error {
 
 func newTestRegionResolver(t *testing.T, fake *fakeRegionLookup) *RegionResolver {
 	t.Helper()
-	ClearAllRegionCache()
-	t.Cleanup(ClearAllRegionCache)
 	r := NewRegionResolver()
 	r.lookup = fake.lookup
 	return r
-}
-
-// cachedAllRegions reads the all-region cache through a cached selector whose
-// underlying selector fails the test if it is ever called.
-func cachedAllRegions(t *testing.T) []string {
-	t.Helper()
-	mocked := &MockRegionsSelector{}
-	selector := newCachedRegionSelector(mocked, allRegionCacheKey, allRegionCacheTTL)
-	got, err := selector.Regions(t.Context(), *awssdk.NewConfig())
-	require.NoError(t, err)
-	mocked.AssertNotCalled(t, "Regions")
-
-	// The exported selector reads the same cache entry.
-	fromExported, err := AllRegionSelector().Regions(t.Context(), *awssdk.NewConfig())
-	require.NoError(t, err)
-	assert.Equal(t, got, fromExported)
-	return got
 }
 
 func TestRegionResolver_EmptyConfigured(t *testing.T) {
@@ -141,9 +121,6 @@ func TestRegionResolver_EmptyConfigured(t *testing.T) {
 		assert.Nil(t, got.Included)
 		assert.False(t, got.Unverified)
 		assert.Empty(t, fake.recorded())
-
-		_, ok := ristrettoCache.Get(allRegionCacheKey)
-		assert.False(t, ok, "the all-region cache must not be seeded")
 	}
 }
 
@@ -229,41 +206,7 @@ func TestRegionResolver_ConcurrentResolveLooksUpOnce(t *testing.T) {
 	assert.Len(t, fake.recorded(), 1)
 }
 
-func TestRegionResolver_SeedsAllRegionCacheOnSuccess(t *testing.T) {
-	fake := &fakeRegionLookup{enabled: []string{"eu-west-1", "us-east-1", "us-west-2"}}
-	r := newTestRegionResolver(t, fake)
-
-	_, err := r.Resolve(t.Context(), *awssdk.NewConfig(), []string{"eu-west-1"}, testhelper.NewLogger(t))
-	require.NoError(t, err)
-
-	assert.Equal(t, []string{"eu-west-1", "us-east-1", "us-west-2"}, cachedAllRegions(t))
-}
-
-func TestRegionResolver_SeedsAllRegionCacheOnTotalFailure(t *testing.T) {
-	fake := &fakeRegionLookup{fail: map[string]bool{"eu-west-1": true, "us-east-1": true}}
-	r := newTestRegionResolver(t, fake)
-
-	_, err := r.Resolve(t.Context(), *awssdk.NewConfig(), []string{"us-east-1", "eu-west-1"}, testhelper.NewLogger(t))
-	require.NoError(t, err)
-
-	assert.Equal(t, []string{"eu-west-1", "us-east-1"}, cachedAllRegions(t))
-}
-
-func TestRegionResolver_SeededCacheUsesAllRegionTTL(t *testing.T) {
-	fake := &fakeRegionLookup{enabled: []string{"eu-west-1"}}
-	r := newTestRegionResolver(t, fake)
-
-	_, err := r.Resolve(t.Context(), *awssdk.NewConfig(), []string{"eu-west-1"}, testhelper.NewLogger(t))
-	require.NoError(t, err)
-
-	ttl, ok := ristrettoCache.GetTTL(allRegionCacheKey)
-	require.True(t, ok)
-	assert.Greater(t, ttl, allRegionCacheTTL-time.Minute)
-}
-
 func TestNewRegionResolverWithLookup(t *testing.T) {
-	ClearAllRegionCache()
-	t.Cleanup(ClearAllRegionCache)
 	fake := &fakeRegionLookup{enabled: []string{"eu-west-1", "us-east-1"}}
 	r := NewRegionResolverWithLookup(fake.lookup)
 
@@ -274,43 +217,7 @@ func TestNewRegionResolverWithLookup(t *testing.T) {
 	assert.Equal(t, []string{"us-east-1"}, fake.recorded())
 }
 
-func TestRegionResolver_UnverifiedSeedIsClearedByLaterResolverWithoutList(t *testing.T) {
-	failing := &fakeRegionLookup{fail: map[string]bool{"eu-west-1": true}}
-	first := newTestRegionResolver(t, failing)
-	got, err := first.Resolve(t.Context(), *awssdk.NewConfig(), []string{"eu-west-1"}, testhelper.NewLogger(t))
-	require.NoError(t, err)
-	require.True(t, got.Unverified)
-	_, ok := ristrettoCache.Get(allRegionCacheKey)
-	require.True(t, ok, "the unverified list is seeded")
-
-	// A config change re-creates the benchmark in the same process with a new
-	// resolver; the list is removed.
-	unused := &fakeRegionLookup{}
-	second := NewRegionResolverWithLookup(unused.lookup)
-	got, err = second.Resolve(t.Context(), *awssdk.NewConfig(), nil, testhelper.NewLogger(t))
-	require.NoError(t, err)
-	assert.Nil(t, got.Included)
-	assert.Empty(t, unused.recorded())
-
-	_, ok = ristrettoCache.Get(allRegionCacheKey)
-	assert.False(t, ok, "the unverified list must not outlive the configuration that typed it")
-}
-
-func TestRegionResolver_VerifiedSeedIsKeptByLaterResolverWithoutList(t *testing.T) {
-	working := &fakeRegionLookup{enabled: []string{"eu-west-1", "us-east-1"}}
-	first := newTestRegionResolver(t, working)
-	_, err := first.Resolve(t.Context(), *awssdk.NewConfig(), []string{"eu-west-1"}, testhelper.NewLogger(t))
-	require.NoError(t, err)
-
-	second := NewRegionResolverWithLookup((&fakeRegionLookup{}).lookup)
-	_, err = second.Resolve(t.Context(), *awssdk.NewConfig(), nil, testhelper.NewLogger(t))
-	require.NoError(t, err)
-
-	// The enabled regions are the account's real list, so they stay cached.
-	assert.Equal(t, []string{"eu-west-1", "us-east-1"}, cachedAllRegions(t))
-}
-
-func TestRegionResolver_IncludedDoesNotShareTheCachedSlice(t *testing.T) {
+func TestRegionResolver_IncludedDoesNotShareTheMemoisedSlice(t *testing.T) {
 	fake := &fakeRegionLookup{fail: map[string]bool{"eu-west-1": true, "us-east-1": true}}
 	r := newTestRegionResolver(t, fake)
 
@@ -320,7 +227,6 @@ func TestRegionResolver_IncludedDoesNotShareTheCachedSlice(t *testing.T) {
 
 	got.Included[0] = "xx-changed-1"
 
-	assert.Equal(t, []string{"eu-west-1", "us-east-1"}, cachedAllRegions(t))
 	again, err := r.Resolve(t.Context(), *awssdk.NewConfig(), []string{"eu-west-1", "us-east-1"}, testhelper.NewLogger(t))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"eu-west-1", "us-east-1"}, again.Included, "the memoised result is not changed by a caller")
@@ -340,8 +246,6 @@ func TestRegionResolver_CancelledContextIsNotMemoised(t *testing.T) {
 		}
 		return []string{"eu-west-1", "us-east-1"}, nil
 	}
-	ClearAllRegionCache()
-	t.Cleanup(ClearAllRegionCache)
 	r := NewRegionResolverWithLookup(lookup)
 
 	cancelled, cancel := context.WithCancel(t.Context())
@@ -350,8 +254,6 @@ func TestRegionResolver_CancelledContextIsNotMemoised(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, got.Unverified)
 	assert.Equal(t, []string{"eu-west-1"}, got.Included)
-	_, ok := ristrettoCache.Get(allRegionCacheKey)
-	assert.False(t, ok, "a cancelled lookup must not seed the all-region cache")
 
 	got, err = r.Resolve(t.Context(), *awssdk.NewConfig(), []string{"eu-west-1"}, testhelper.NewLogger(t))
 	require.NoError(t, err)
@@ -363,8 +265,7 @@ func TestRegionResolver_CancelledContextIsNotMemoised(t *testing.T) {
 }
 
 // requireNoUsableRegions resolves configured twice and checks that both calls
-// return the memoised ErrNoUsableRegions after one lookup per listed region,
-// without seeding the all-region cache.
+// return the memoised ErrNoUsableRegions after one lookup per listed region.
 func requireNoUsableRegions(t *testing.T, singleAccount bool, fake *fakeRegionLookup, configured []string, listed []string) {
 	t.Helper()
 	r := newTestRegionResolver(t, fake)
@@ -378,8 +279,6 @@ func requireNoUsableRegions(t *testing.T, singleAccount bool, fake *fakeRegionLo
 	assert.Empty(t, got.Included)
 	assert.False(t, got.Unverified)
 	assert.Equal(t, listed, fake.recorded(), "one lookup per listed region")
-	_, ok := ristrettoCache.Get(allRegionCacheKey)
-	assert.False(t, ok, "the all-region cache must not be seeded")
 
 	again, againErr := r.Resolve(t.Context(), *awssdk.NewConfig(), configured, testhelper.NewLogger(t))
 	require.ErrorIs(t, againErr, ErrNoUsableRegions)
@@ -389,7 +288,7 @@ func requireNoUsableRegions(t *testing.T, singleAccount bool, fake *fakeRegionLo
 }
 
 // requireUnverified resolves configured and checks that the list as typed is
-// returned unverified, memoised and seeded as unverified.
+// returned unverified and memoised.
 func requireUnverified(t *testing.T, singleAccount bool, fake *fakeRegionLookup, configured []string, listed []string) {
 	t.Helper()
 	r := newTestRegionResolver(t, fake)
@@ -400,8 +299,6 @@ func requireUnverified(t *testing.T, singleAccount bool, fake *fakeRegionLookup,
 	assert.Equal(t, listed, got.Included)
 	assert.True(t, got.Unverified)
 	assert.Equal(t, listed, fake.recorded())
-	assert.Equal(t, listed, cachedAllRegions(t))
-	assert.True(t, allRegionCacheUnverified.Load(), "the cache is seeded as unverified")
 
 	again, err := r.Resolve(t.Context(), *awssdk.NewConfig(), configured, testhelper.NewLogger(t))
 	require.NoError(t, err)
