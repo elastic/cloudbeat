@@ -51,7 +51,7 @@ require (
 	github.com/aws/smithy-go v1.28.13
 	github.com/dgraph-io/ristretto/v2 v2.4.2
 	github.com/djherbis/times v1.6.0
-	github.com/elastic/beats/v7 v7.0.0-alpha2.0.20261209084055-33e0d4fe3e51
+	github.com/elastic/beats/v7 v7.0.0-alpha2.0.20261210100227-e40bf816ec67
 	github.com/elastic/e2e-testing v1.2.3
 	github.com/elastic/elastic-agent-client/v7 v7.21.0
 	github.com/elastic/go-licenser v0.4.2
