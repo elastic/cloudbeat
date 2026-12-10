@@ -19,6 +19,8 @@ package manager
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -227,6 +229,93 @@ func (s *ManagerTestSuite) TestManagerStopWithTimeout() {
 	time.Sleep(3 * time.Second)
 	s.Require().EqualError(context.DeadlineExceeded, ctx.Err().Error())
 	s.registry.AssertExpectations(s.T())
+}
+
+func (s *ManagerTestSuite) TestManagerRetryAfterFetcherError() {
+	m, calls := s.runWithRetryingFetcher(30*time.Second, 50*time.Millisecond, func(call int32) error {
+		if call == 1 {
+			return errFetcher
+		}
+		return nil
+	})
+
+	s.Require().Eventually(func() bool { return calls.Load() == 2 }, 2*time.Second, 10*time.Millisecond, "the failed fetcher was not retried before the next interval")
+	time.Sleep(500 * time.Millisecond)
+	s.Equal(int32(2), calls.Load(), "a successful retry must not be followed by another retry")
+	m.Stop()
+
+	s.registry.AssertExpectations(s.T())
+}
+
+func (s *ManagerTestSuite) TestManagerRetryBudget() {
+	m, calls := s.runWithRetryingFetcher(time.Second, 50*time.Millisecond, func(int32) error { return errFetcher })
+
+	s.Require().Eventually(func() bool { return calls.Load() >= 1+maxRetries }, 2*time.Second, 10*time.Millisecond, "the failed fetcher was not retried enough times")
+	time.Sleep(500 * time.Millisecond) // longer than the next doubled backoff would be, shorter than the interval
+	s.Equal(int32(1+maxRetries), calls.Load(), "a fetcher that keeps failing must wait for the next interval after the retries are spent")
+
+	s.Require().Eventually(func() bool { return calls.Load() >= 2+maxRetries }, 2*time.Second, 10*time.Millisecond, "the next interval did not run")
+	time.Sleep(500 * time.Millisecond) // longer than all the retries together, shorter than the interval
+	s.Equal(int32(2+maxRetries), calls.Load(), "the retries must not start again while the fetcher keeps failing")
+	m.Stop()
+
+	s.registry.AssertExpectations(s.T())
+}
+
+func (s *ManagerTestSuite) TestManagerNoRetryWithoutError() {
+	m, calls := s.runWithRetryingFetcher(30*time.Second, 50*time.Millisecond, func(int32) error { return nil })
+
+	time.Sleep(500 * time.Millisecond)
+	s.Equal(int32(1), calls.Load(), "a clean cycle must not be retried")
+	m.Stop()
+
+	s.registry.AssertExpectations(s.T())
+}
+
+func (s *ManagerTestSuite) TestManagerStopCancelsRetry() {
+	m, calls := s.runWithRetryingFetcher(30*time.Second, 300*time.Millisecond, func(int32) error { return errFetcher })
+
+	s.Require().Eventually(func() bool { return calls.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
+	m.Stop()
+	time.Sleep(time.Second)
+	s.Equal(int32(1), calls.Load(), "a retry must not run after the manager is stopped")
+
+	s.registry.AssertExpectations(s.T())
+}
+
+func (s *ManagerTestSuite) TestManagerRetryNotLaterThanInterval() {
+	m, calls := s.runWithRetryingFetcher(500*time.Millisecond, time.Hour, func(int32) error { return errFetcher })
+
+	s.Require().Eventually(func() bool { return calls.Load() >= 2 }, 2*time.Second, 10*time.Millisecond, "a backoff longer than the interval must not delay the next cycle")
+	m.Stop()
+
+	s.registry.AssertExpectations(s.T())
+}
+
+var errFetcher = errors.New("AccessDenied")
+
+// runWithRetryingFetcher starts a manager with one fetcher. run gets the 1-based number of the call and returns its result.
+func (s *ManagerTestSuite) runWithRetryingFetcher(interval, retryBackoff time.Duration, run func(call int32) error) (*Manager, *atomic.Int32) {
+	t := s.T()
+	fetcherName := "retry_fetcher"
+	calls := &atomic.Int32{}
+
+	s.registry.EXPECT().Keys().Return([]string{fetcherName})
+	s.registry.EXPECT().ShouldRun(fetcherName).Return(true)
+	s.registry.EXPECT().Run(mock.Anything, fetcherName, mock.Anything).RunAndReturn(func(_ context.Context, _ string, _ cycle.Metadata) error {
+		return run(calls.Add(1))
+	})
+	s.registry.EXPECT().Update(mock.Anything)
+	s.registry.EXPECT().Stop().Once()
+
+	s.statusHandler.EXPECT().Reset()
+
+	m, err := NewManager(t.Context(), testhelper.NewLogger(t), interval, timeout, s.registry, s.statusHandler)
+	s.Require().NoError(err)
+	m.retryBackoff = retryBackoff
+
+	m.Run()
+	return m, calls
 }
 
 func waitForACycleToEnd(interval time.Duration) {

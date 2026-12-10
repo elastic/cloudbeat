@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -35,6 +36,12 @@ import (
 
 const scopeName = "github.com/elastic/cloudbeat/internal/resources/fetching/manager"
 
+// After a cycle with a fetcher error the next cycle starts after a bounded backoff instead of a whole interval
+const (
+	defaultRetryBackoff = time.Minute
+	maxRetries          = 3
+)
+
 var (
 	tracer = otel.Tracer(scopeName)
 	meter  = otel.Meter(scopeName)
@@ -48,6 +55,9 @@ type Manager struct {
 
 	// Duration between two consecutive cycles
 	interval time.Duration
+
+	// Delay before the first retry of a cycle with a fetcher error, doubled on each further retry
+	retryBackoff time.Duration
 
 	fetcherRegistry registry.Registry
 
@@ -64,6 +74,7 @@ func NewManager(ctx context.Context, log *clog.Logger, interval time.Duration, t
 		log:             log,
 		timeout:         timeout,
 		interval:        interval,
+		retryBackoff:    defaultRetryBackoff,
 		fetcherRegistry: fetchers,
 		ctx:             ctx,
 		cancel:          cancel,
@@ -91,25 +102,35 @@ func (m *Manager) fetchAndSleep(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 
+	retries := 0
 	for {
 		select {
 		case <-ctx.Done():
 			m.log.Info("Fetchers manager canceled")
 			return
 		case <-timer.C:
-			// update the interval
-			timer.Reset(m.interval)
 			counter.Add(ctx, 1)
-			// this is blocking so the stop will not be called until all the fetchers are finished
+			start := time.Now()
+			// this is blocking so a retry can not overlap a cycle that is still running
 			// in case there is a blocking fetcher it will halt (til the m.timeout)
-			go m.fetchIteration(ctx)
+			failed := m.fetchIteration(ctx)
+			next := m.interval - time.Since(start)
+			if failed && ctx.Err() == nil && retries < maxRetries {
+				// a transient error (e.g. RBAC propagation right after onboarding) must not leave a gap of a whole interval
+				next = min(next, m.retryBackoff<<retries)
+				retries++
+				m.log.Infof("Cycle had fetcher errors, next cycle in %v (retry %d/%d)", next, retries, maxRetries)
+			} else if !failed {
+				retries = 0
+			}
+			timer.Reset(next)
 		}
 	}
 }
 
 // fetchIteration waits for all the registered fetchers and trigger them to fetch relevant resources.
-// The function must not get called in parallel.
-func (m *Manager) fetchIteration(ctx context.Context) {
+// It reports whether any fetcher failed. The function must not get called in parallel.
+func (m *Manager) fetchIteration(ctx context.Context) bool {
 	ctx, span := tracer.Start(
 		ctx,
 		"manager.Manager.fetchIteration",
@@ -127,6 +148,7 @@ func (m *Manager) fetchIteration(ctx context.Context) {
 	seq := start.Unix()
 	logger.Infof("Cycle %d has started", seq)
 
+	var failed atomic.Bool
 	wg := &sync.WaitGroup{}
 	for _, key := range m.fetcherRegistry.Keys() {
 		wg.Add(1)
@@ -134,6 +156,7 @@ func (m *Manager) fetchIteration(ctx context.Context) {
 			defer wg.Done()
 			err := m.fetchSingle(ctx, k, cycle.Metadata{Sequence: seq})
 			if err != nil {
+				failed.Store(true)
 				logger.Errorf("Error running fetcher for key %s: %v", k, err)
 			}
 		}(key)
@@ -142,6 +165,7 @@ func (m *Manager) fetchIteration(ctx context.Context) {
 	wg.Wait()
 	logger.Infof("Manager finished waiting and sending data after %d milliseconds", time.Since(start).Milliseconds())
 	logger.Infof("Cycle %d resource fetching has ended", seq)
+	return failed.Load()
 }
 
 func (m *Manager) fetchSingle(ctx context.Context, k string, cycleMetadata cycle.Metadata) error {
