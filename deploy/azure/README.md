@@ -70,14 +70,14 @@ Azure data without a client secret. It creates:
 The template has no Elastic parameters in the portal form. It reads the Elastic values from the query string of its
 own URL (`deployment().properties.templateLink`):
 
-| Query parameter           | Values                              |
-|---------------------------|-------------------------------------|
-| `elasticOrganizationId`   | Elastic Cloud organization ID       |
-| `elasticCloudProvider`    | `aws`, `azure`, or `gcp`            |
-| `elasticCloudRegion`      | Elastic Cloud region, `us-east-1`   |
-| `elasticCloudEnvironment` | `production`, `staging`, or `qa`    |
-| `elasticResourceType`     | `deployment` or `project`           |
-| `elasticResourceId`       | Elastic deployment or project ID    |
+| Query parameter           | Values                                                            |
+|---------------------------|-------------------------------------------------------------------|
+| `elasticOrganizationId`   | Elastic Cloud organization ID, letters and digits only            |
+| `elasticCloudProvider`    | `aws`, `azure`, or `gcp`                                          |
+| `elasticCloudRegion`      | Elastic Cloud region, `us-east-1`; lowercase letters, digits, `-` |
+| `elasticCloudEnvironment` | `production`, `staging`, or `qa`                                  |
+| `elasticResourceType`     | `deployment` or `project`                                         |
+| `elasticResourceId`       | Elastic deployment or project ID, letters and digits only         |
 
 The package manifest puts the "Deploy to Azure" link in `iac_template_url`, with Kibana tokens for the values. The
 template URL, with its query string, is URL-encoded after `/uri/`:

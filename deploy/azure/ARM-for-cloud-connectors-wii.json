@@ -36,13 +36,20 @@
                 "project"
             ]
         },
+        "allowedCharacters": {
+            "elasticOrganizationId": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+            "elasticCloudRegion": "abcdefghijklmnopqrstuvwxyz0123456789-",
+            "elasticResourceId": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        },
         "templateLink": "[tryGet(deployment().properties, 'templateLink')]",
         "templateUri": "[if(empty(variables('templateLink')), variables('Open this template from the Deploy to Azure link in Kibana. The Elastic values are in the link, so Edit template and deployments from a file do not work.'), variables('templateLink').uri)]",
         "queryString": "[concat(if(contains(variables('templateUri'), '?'), substring(variables('templateUri'), add(indexOf(variables('templateUri'), '?'), 1)), ''), '&', coalesce(tryGet(variables('templateLink'), 'queryString'), ''))]",
         "queryPairs": "[filter(split(variables('queryString'), '&'), lambda('p', greater(indexOf(lambdaVariables('p'), '='), 0)))]",
         "query": "[toObject(variables('queryPairs'), lambda('p', substring(lambdaVariables('p'), 0, indexOf(lambdaVariables('p'), '='))), lambda('p', uriComponentToString(substring(lambdaVariables('p'), add(indexOf(lambdaVariables('p'), '='), 1)))))]",
         "missingKeys": "[filter(variables('queryKeys'), lambda('k', empty(tryGet(variables('query'), lambdaVariables('k')))))]",
-        "invalidValues": "[map(filter(items(variables('allowedValues')), lambda('a', not(contains(lambdaVariables('a').value, coalesce(tryGet(variables('query'), lambdaVariables('a').key), ''))))), lambda('a', format('{0} must be one of {1}', lambdaVariables('a').key, join(lambdaVariables('a').value, ', '))))]",
+        "invalidChoices": "[map(filter(items(variables('allowedValues')), lambda('a', not(contains(lambdaVariables('a').value, coalesce(tryGet(variables('query'), lambdaVariables('a').key), ''))))), lambda('a', format('{0} must be one of {1}', lambdaVariables('a').key, join(lambdaVariables('a').value, ', '))))]",
+        "invalidCharacters": "[map(filter(items(variables('allowedCharacters')), lambda('a', not(empty(filter(range(0, length(coalesce(tryGet(variables('query'), lambdaVariables('a').key), ''))), lambda('i', not(contains(lambdaVariables('a').value, substring(variables('query')[lambdaVariables('a').key], lambdaVariables('i'), 1))))))))), lambda('a', format('{0} must contain only {1}', lambdaVariables('a').key, lambdaVariables('a').value)))]",
+        "invalidValues": "[concat(variables('invalidChoices'), variables('invalidCharacters'))]",
         "elastic": "[if(not(empty(variables('missingKeys'))), variables(format('The Deploy to Azure link has no value for {0}. Open the template again from the link in Kibana.', join(variables('missingKeys'), ', '))), if(not(empty(variables('invalidValues'))), variables(format('The Deploy to Azure link has a value that is not valid. {0}.', join(variables('invalidValues'), '. '))), variables('query')))]",
         "useEchProductionIssuer": "[and(equals(variables('elastic').elasticResourceType, 'deployment'), equals(variables('elastic').elasticCloudEnvironment, 'production'))]",
         "workloadIdentityIssuer": "[format('https://workload-identity-issuer.{0}.{1}.{2}/orgs/{3}', if(variables('useEchProductionIssuer'), 'us-east-1', variables('elastic').elasticCloudRegion), if(variables('useEchProductionIssuer'), 'aws', variables('elastic').elasticCloudProvider), variables('environmentDomains')[variables('elastic').elasticCloudEnvironment], variables('elastic').elasticOrganizationId)]",

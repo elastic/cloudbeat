@@ -117,6 +117,10 @@ deploy_fails missing-resource-id "has no value for elasticResourceId" \
     --template-uri "$blob&elasticOrganizationId=$org&elasticCloudProvider=aws&elasticCloudRegion=us-east-1&elasticCloudEnvironment=production&elasticResourceType=deployment"
 deploy_fails environment-not-allowed "elasticCloudEnvironment must be one of production, qa, staging" \
     --template-uri "$blob&$(query prod deployment aws us-east-1)"
+deploy_fails region-not-filled "elasticCloudRegion must contain only" \
+    --template-uri "$blob&$(query production project aws CLOUD_REGION)"
+deploy_fails region-with-host "elasticCloudRegion must contain only" \
+    --template-uri "$blob&$(query production project aws evil.example%23)"
 
 [[ $failures -eq 0 ]] || {
     echo "$failures check(s) failed"
