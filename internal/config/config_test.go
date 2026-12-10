@@ -488,6 +488,16 @@ config:
 `,
 			expected: []string{"", "eu-west-1"},
 		},
+		"quoted wildcard keeps its quote characters": {
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      regions: ['"*"']
+`,
+			expected: []string{`"*"`},
+		},
 		"bare regions key": {
 			config: `
 config:

@@ -37,6 +37,15 @@ func TestNormalizeRegions(t *testing.T) {
 		{name: "wildcard among regions", in: []string{"eu-west-1", "*"}, want: nil},
 		{name: "empty string only", in: []string{""}, want: nil},
 		{name: "empty string among regions", in: []string{"", "eu-west-1"}, want: []string{"eu-west-1"}},
+		{name: "double-quoted wildcard", in: []string{`"*"`}, want: nil},
+		{name: "single-quoted wildcard", in: []string{"'*'"}, want: nil},
+		{name: "double-quoted region", in: []string{`"eu-west-1"`, "us-east-1"}, want: []string{"eu-west-1", "us-east-1"}},
+		{name: "quoted region with spaces and case", in: []string{`" EU-West-1 "`}, want: []string{"eu-west-1"}},
+		{name: "quoted empty strings", in: []string{`""`, "''", "us-east-1"}, want: []string{"us-east-1"}},
+		{name: "lone quote is kept", in: []string{`"eu-west-1`}, want: []string{`"eu-west-1`}},
+		{name: "mismatched quotes are kept", in: []string{`'eu-west-1"`}, want: []string{`'eu-west-1"`}},
+		{name: "only one layer of quotes is removed", in: []string{`""x""`}, want: []string{`"x"`}},
+		{name: "deduped after unquoting", in: []string{`"eu-west-1"`, "eu-west-1"}, want: []string{"eu-west-1"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

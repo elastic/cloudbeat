@@ -22,13 +22,16 @@ import (
 	"strings"
 )
 
-// NormalizeRegions trims, lowercases, deduplicates and sorts a list of region
-// names. It returns nil when the list is empty or contains the "*" wildcard,
-// meaning no filtering. The input is not modified.
+// NormalizeRegions trims, unquotes, lowercases, deduplicates and sorts a list
+// of region names. It returns nil when the list is empty or contains the "*"
+// wildcard, meaning no filtering. Items wrapped in one pair of single or double
+// quotes are accepted because Kibana asks users to quote a leading "*" in the
+// form and the integration passes the quotes through. The input is not
+// modified.
 func NormalizeRegions(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, r := range in {
-		r = strings.ToLower(strings.TrimSpace(r))
+		r = strings.ToLower(unquote(strings.TrimSpace(r)))
 		if r == "*" {
 			return nil
 		}
@@ -42,6 +45,15 @@ func NormalizeRegions(in []string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// unquote removes one pair of matching surrounding quotes (" or ') from s and
+// trims the whitespace left inside them. Anything else is returned unchanged.
+func unquote(s string) string {
+	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
+		return strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
 }
 
 // BaseRegion returns current when included is empty or contains it, otherwise
