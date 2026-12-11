@@ -57,3 +57,57 @@ subscription.
 
 The script is included the pre-commit pipelines so new dev templates will be generated each time a change is made to the
 source templates.
+
+## Workload Identity Issuer (WII) template for cloud connectors
+
+[`ARM-for-cloud-connectors-wii.json`](./ARM-for-cloud-connectors-wii.json) lets Elastic agentless integrations read
+Azure data without a client secret. It creates:
+
+- A user-assigned managed identity, `ElasticCloudIdentity-<connector ID>`.
+- A federated identity credential that trusts the Elastic WII issuer for one Elastic deployment or project.
+- A Monitoring Reader role assignment for the identity on the subscription.
+
+The template has no Elastic parameters in the portal form. It reads the Elastic values from the query string of its
+own URL (`deployment().properties.templateLink`):
+
+| Query parameter           | Values                                                            |
+|---------------------------|-------------------------------------------------------------------|
+| `elasticOrganizationId`   | Elastic Cloud organization ID, letters and digits only            |
+| `elasticCloudProvider`    | `aws`, `azure`, or `gcp`                                          |
+| `elasticCloudRegion`      | Elastic Cloud region, `us-east-1`; lowercase letters, digits, `-` |
+| `elasticCloudEnvironment` | `production`, `staging`, or `qa`                                  |
+| `elasticResourceType`     | `deployment` or `project`                                         |
+| `elasticResourceId`       | Elastic deployment or project ID, letters and digits only         |
+
+For a production Elastic Cloud Hosted deployment, the issuer is always the `aws` `us-east-1` issuer, whatever
+`elasticCloudProvider` and `elasticCloudRegion` are. Until the agentless regional migration is complete, the agent of
+each such deployment runs in AWS `us-east-1`. Remove this rule together with the same rule in
+[`federated-identity-wii-aws.yml`](../cloudformation/federated-identity-wii-aws.yml) and the interim override in
+cloud-iac-provisioner: https://github.com/elastic/ingest-dev/issues/10285
+
+The package manifest puts the "Deploy to Azure" link in `iac_template_url`, with Kibana tokens for the values. The
+template URL, with its query string, is URL-encoded after `/uri/`:
+
+```text
+https://portal.azure.com/#create/Microsoft.Template/uri/<URL-encoded template URL>
+
+template URL:
+https://elastic-cspm-cft.s3.eu-central-1.amazonaws.com/arm-federated-identity-wii-azure-<major.minor.0>.json?elasticOrganizationId=ORGANIZATION_ID&elasticCloudProvider=CLOUD_PROVIDER&elasticCloudRegion=CLOUD_REGION&elasticCloudEnvironment=CLOUD_ENVIRONMENT&elasticResourceType=RESOURCE_TYPE&elasticResourceId=RESOURCE_ID
+```
+
+The deployment fails with a message when a value is missing or not allowed, or when the template is deployed from
+"Edit template" in the portal (the portal then sends no `templateLink`).
+
+[`scripts/publish_cft.sh`](../../scripts/publish_cft.sh) uploads the template to the `elastic-cspm-cft` S3 bucket as
+`arm-federated-identity-wii-azure-<major.minor.0>.json`. The portal downloads the template in the browser, so the
+bucket must allow CORS for `https://portal.azure.com`.
+
+The outputs `TenantId`, `ClientId`, and `ElasticCloudConnectorId` go into the Kibana cloud connector.
+
+To test a change to the template, run [`test-arm-wii.sh`](./test-arm-wii.sh) with `az` logged in as Owner of a test
+subscription. It deploys the template from a URL with the query string, checks the outputs, the role assignment, and
+the error messages, and then deletes what it created.
+
+> [!NOTE]
+> Deleting the resource group does not delete the Monitoring Reader role assignment, because it is on the
+> subscription. Delete it in **Access control (IAM)** of the subscription. The `RoleAssignmentId` output has its ID.
