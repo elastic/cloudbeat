@@ -65,7 +65,7 @@ require (
 	github.com/huandu/xstrings v1.6.8
 	github.com/magefile/mage v1.17.2
 	github.com/masahiro331/go-xfs-filesystem v0.0.0-20261121071311-4626f2d5e0aa
-	github.com/microsoft/kiota-abstractions-go v1.12.3
+	github.com/microsoft/kiota-abstractions-go v1.12.4
 	github.com/microsoftgraph/msgraph-sdk-go v1.108.0
 	github.com/microsoftgraph/msgraph-sdk-go-core v1.4.1
 	github.com/mikefarah/yq/v4 v4.54.3
@@ -86,7 +86,7 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/time v0.16.0
 	google.golang.org/api v0.317.0
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.85.1
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v2 v2.4.0
 	gotest.tools/gotestsum v1.13.0
@@ -209,7 +209,7 @@ require (
 	github.com/dlclark/regexp2 v1.12.0 // indirect
 	github.com/dnephin/pflag v1.0.7 // indirect
 	github.com/docker/cli v29.10.1+incompatible // indirect
-	github.com/docker/docker-credential-helpers v0.9.13 // indirect
+	github.com/docker/docker-credential-helpers v0.9.14 // indirect
 	github.com/docker/go-connections v0.8.2 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/dop251/goja v0.0.0-20260926152631-39ec2650adc9 // indirect
@@ -297,6 +297,7 @@ require (
 	github.com/google/jsonschema-go v0.4.4 // indirect
 	github.com/google/licenseclassifier v0.0.0-20260218193730-3cfbab2d0e0d // indirect
 	github.com/google/licenseclassifier/v2 v2.0.0 // indirect
+	github.com/google/pprof v0.0.0-20261207092506-5fc685c84086 // indirect
 	github.com/google/s2a-go v0.1.11 // indirect
 	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.26 // indirect
@@ -312,7 +313,7 @@ require (
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/hashicorp/hcl/v2 v2.25.0 // indirect
 	github.com/huandu/go-clone v1.7.5 // indirect
-	github.com/huandu/go-sqlbuilder v1.46.0 // indirect
+	github.com/huandu/go-sqlbuilder v1.46.1 // indirect
 	github.com/ianlancetaylor/demangle v0.0.0-20261130012334-e0087895d102 // indirect
 	github.com/in-toto/attestation v1.2.0 // indirect
 	github.com/in-toto/in-toto-golang v0.11.0 // indirect
@@ -362,12 +363,12 @@ require (
 	github.com/masahiro331/go-vmdk-parser v0.0.0-20261019230602-b5e948eded9e // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/mattn/go-runewidth v0.0.31 // indirect
+	github.com/mattn/go-runewidth v0.0.32 // indirect
 	github.com/mattn/go-shellwords v1.0.17 // indirect
 	github.com/microsoft/kiota-authentication-azure-go v1.3.1 // indirect
-	github.com/microsoft/kiota-http-go v1.7.1 // indirect
-	github.com/microsoft/kiota-serialization-form-go v1.1.8 // indirect
-	github.com/microsoft/kiota-serialization-json-go v1.1.6 // indirect
+	github.com/microsoft/kiota-http-go v1.7.2 // indirect
+	github.com/microsoft/kiota-serialization-form-go v1.1.9 // indirect
+	github.com/microsoft/kiota-serialization-json-go v1.1.7 // indirect
 	github.com/microsoft/kiota-serialization-multipart-go v1.1.7 // indirect
 	github.com/microsoft/kiota-serialization-text-go v1.1.8 // indirect
 	github.com/miekg/dns v1.1.74 // indirect
@@ -397,7 +398,7 @@ require (
 	github.com/ncruces/go-strftime v1.2.0 // indirect
 	github.com/nikolalohinski/gonja/v2 v2.10.0 // indirect
 	github.com/oklog/ulid/v2 v2.1.2 // indirect
-	github.com/onsi/ginkgo/v2 v2.35.0 // indirect
+	github.com/onsi/ginkgo/v2 v2.36.0 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/opencontainers/runtime-spec v1.3.0 // indirect
@@ -541,8 +542,8 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	helm.sh/helm/v4 v4.3.3 // indirect
 	howett.net/plist v1.0.1 // indirect
-	k8s.io/apiextensions-apiserver v0.37.3 // indirect
-	k8s.io/apiserver v0.37.3 // indirect
+	k8s.io/apiextensions-apiserver v0.37.4 // indirect
+	k8s.io/apiserver v0.37.4 // indirect
 	k8s.io/cli-runtime v0.37.4 // indirect
 	k8s.io/component-base v0.37.4 // indirect
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
@@ -554,7 +555,7 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.1 // indirect
 	mvdan.cc/sh/v3 v3.15.0 // indirect
-	oras.land/oras-go/v2 v2.7.0 // indirect
+	oras.land/oras-go/v2 v2.7.1 // indirect
 	sigs.k8s.io/controller-runtime v0.25.3 // indirect
 	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 // indirect
 	sigs.k8s.io/kustomize/api v0.21.2 // indirect
