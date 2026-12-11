@@ -18,7 +18,14 @@ finding(entity, value) := result if {
 	)
 }
 
+# passes when the argument is not set, since the value is then not excluded,
+# unless the deprecated --admission-control replaces the defaults without the value
 rule_evaluation(entity, value) if {
-	process_args[entity]
 	not process_common.arg_values_contains(process_args, entity, value)
+	not legacy_admission_control_omits(value)
 } else := false
+
+legacy_admission_control_omits(value) if {
+	process_args["--admission-control"]
+	not process_common.arg_values_contains(process_args, "--admission-control", value)
+}
