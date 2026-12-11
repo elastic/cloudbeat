@@ -48,6 +48,7 @@ type Benchmark interface {
 
 type Builder struct {
 	managerTimeout time.Duration
+	managerOptions []manager.Option
 	idp            dataprovider.IdProvider
 	bdp            dataprovider.CommonDataProvider
 }
@@ -55,6 +56,7 @@ type Builder struct {
 func New(options ...Option) *Builder {
 	b := &Builder{
 		managerTimeout: defaultManagerTimeout,
+		managerOptions: nil,
 		idp:            &idProvider{},
 		bdp:            &dataProvider{},
 	}
@@ -68,8 +70,18 @@ func (b *Builder) Build(ctx context.Context, log *clog.Logger, cfg *config.Confi
 	return b.buildBase(ctx, log, cfg, resourceCh, reg, statusHandler)
 }
 
+// managerOpts returns the options of the fetchers manager. The limit of accounts fetched at the same time comes
+// from the configuration and is the same for every benchmark. It has an effect on the benchmarks that tell the
+// manager which account each fetcher belongs to, see WithAccountFetchers.
+func (b *Builder) managerOpts(cfg *config.Config) []manager.Option {
+	return append(
+		[]manager.Option{manager.WithMaxConcurrentGroups(cfg.CloudConfig.AccountConcurrency())},
+		b.managerOptions...,
+	)
+}
+
 func (b *Builder) buildBase(ctx context.Context, log *clog.Logger, cfg *config.Config, resourceCh chan fetching.ResourceInfo, reg registry.Registry, statusHandler statushandler.StatusHandlerAPI) (*basebenchmark, error) {
-	manager, err := manager.NewManager(ctx, log, cfg.Period, b.managerTimeout, reg, statusHandler)
+	manager, err := manager.NewManager(ctx, log, cfg.Period, b.managerTimeout, reg, statusHandler, b.managerOpts(cfg)...)
 	if err != nil {
 		return nil, err
 	}

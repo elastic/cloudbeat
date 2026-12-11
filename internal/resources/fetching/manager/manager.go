@@ -20,7 +20,10 @@ package manager
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -51,16 +54,54 @@ type Manager struct {
 
 	fetcherRegistry registry.Registry
 
+	// groupOf returns the group of a fetcher from its key. It is nil when the fetchers are not in groups.
+	groupOf func(key string) string
+
+	// groupKind is what a group is, for the logs. For example "account".
+	groupKind string
+
+	// Number of groups that run at the same time
+	maxConcurrentGroups int
+
+	// cycleRunning is true while a cycle is running
+	cycleRunning atomic.Bool
+
 	ctx    context.Context //nolint:containedctx
 	cancel context.CancelFunc
 
 	statusHandler statushandler.StatusHandlerAPI
 }
 
-func NewManager(ctx context.Context, log *clog.Logger, interval time.Duration, timeout time.Duration, fetchers registry.Registry, statusHandler statushandler.StatusHandlerAPI) (*Manager, error) {
+type Option func(m *Manager)
+
+// WithGroups puts the fetchers in groups, where groupOf returns the group of a fetcher from its key.
+// A benchmark that makes fetchers for each account of an organization uses the account as the group.
+// The fetchers of a group start together, and WithMaxConcurrentGroups limits the groups that run at the same
+// time. The duration limit of a fetcher starts when its group starts.
+//
+// kind is what a group is, for example "account". The manager logs when it starts and when it finishes each
+// group, as "Fetching account 123456789012" and "Fetching account 123456789012 - Finished after 2m3s".
+//
+// Without this option all the fetchers are one group, so they all start together.
+func WithGroups(kind string, groupOf func(key string) string) Option {
+	return func(m *Manager) {
+		m.groupKind = kind
+		m.groupOf = groupOf
+	}
+}
+
+// WithMaxConcurrentGroups sets the number of groups of fetchers that run at the same time, see WithGroups.
+// Without this option, or with a number below 1, all the groups run at the same time.
+func WithMaxConcurrentGroups(maxConcurrent int) Option {
+	return func(m *Manager) {
+		m.maxConcurrentGroups = maxConcurrent
+	}
+}
+
+func NewManager(ctx context.Context, log *clog.Logger, interval time.Duration, timeout time.Duration, fetchers registry.Registry, statusHandler statushandler.StatusHandlerAPI, options ...Option) (*Manager, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
-	return &Manager{
+	m := &Manager{
 		log:             log,
 		timeout:         timeout,
 		interval:        interval,
@@ -68,7 +109,11 @@ func NewManager(ctx context.Context, log *clog.Logger, interval time.Duration, t
 		ctx:             ctx,
 		cancel:          cancel,
 		statusHandler:   statusHandler,
-	}, nil
+	}
+	for _, fn := range options {
+		fn(m)
+	}
+	return m, nil
 }
 
 // Run starts all configured fetchers to collect resources.
@@ -99,10 +144,19 @@ func (m *Manager) fetchAndSleep(ctx context.Context) {
 		case <-timer.C:
 			// update the interval
 			timer.Reset(m.interval)
+			// Two cycles at the same time use twice the memory, so a cycle that takes longer than the interval
+			// makes the next cycle wait for the next tick.
+			if !m.cycleRunning.CompareAndSwap(false, true) {
+				m.log.Warnf("Fetching cycle is still running after %s, not starting a new cycle", m.interval)
+				continue
+			}
 			counter.Add(ctx, 1)
 			// this is blocking so the stop will not be called until all the fetchers are finished
 			// in case there is a blocking fetcher it will halt (til the m.timeout)
-			go m.fetchIteration(ctx)
+			go func() {
+				defer m.cycleRunning.Store(false)
+				m.fetchIteration(ctx)
+			}()
 		}
 	}
 }
@@ -127,21 +181,93 @@ func (m *Manager) fetchIteration(ctx context.Context) {
 	seq := start.Unix()
 	logger.Infof("Cycle %d has started", seq)
 
+	groups := m.groupKeys(m.fetcherRegistry.Keys())
+	// A group takes one of these slots while it runs.
+	slots := make(chan struct{}, m.concurrentGroups(len(groups)))
 	wg := &sync.WaitGroup{}
-	for _, key := range m.fetcherRegistry.Keys() {
-		wg.Add(1)
-		go func(k string) {
-			defer wg.Done()
-			err := m.fetchSingle(ctx, k, cycle.Metadata{Sequence: seq})
-			if err != nil {
-				logger.Errorf("Error running fetcher for key %s: %v", k, err)
-			}
-		}(key)
+	for _, group := range groups {
+		if !takeSlot(ctx, slots) {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			m.fetchGroup(ctx, logger, group, cycle.Metadata{Sequence: seq})
+		})
 	}
 
 	wg.Wait()
 	logger.Infof("Manager finished waiting and sending data after %d milliseconds", time.Since(start).Milliseconds())
 	logger.Infof("Cycle %d resource fetching has ended", seq)
+}
+
+// fetcherGroup is the keys of the fetchers of one group.
+type fetcherGroup struct {
+	name string
+	keys []string
+}
+
+// fetchGroup runs the fetchers of a group together and waits for them.
+func (m *Manager) fetchGroup(ctx context.Context, logger *clog.Logger, group fetcherGroup, cycleMetadata cycle.Metadata) {
+	// Without groups there is one group with all the fetchers, and the logs of the cycle are enough.
+	if m.groupOf != nil {
+		start := time.Now()
+		logger.Infof("Fetching %s %s", m.groupKind, group.name)
+		defer func() {
+			logger.Infof("Fetching %s %s - Finished after %s", m.groupKind, group.name, time.Since(start))
+		}()
+	}
+
+	wg := &sync.WaitGroup{}
+	for _, key := range group.keys {
+		wg.Go(func() {
+			err := m.fetchSingle(ctx, key, cycleMetadata)
+			if err != nil {
+				logger.Errorf("Error running fetcher for key %s: %v", key, err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// groupKeys returns the keys of each group. The groups are in the order of their names, so that a group runs at
+// about the same time in each cycle. All the keys are one group when the fetchers are not in groups.
+func (m *Manager) groupKeys(keys []string) []fetcherGroup {
+	if m.groupOf == nil {
+		return []fetcherGroup{{name: "", keys: keys}}
+	}
+
+	byGroup := make(map[string][]string)
+	for _, key := range keys {
+		group := m.groupOf(key)
+		byGroup[group] = append(byGroup[group], key)
+	}
+
+	groups := make([]fetcherGroup, 0, len(byGroup))
+	for _, name := range slices.Sorted(maps.Keys(byGroup)) {
+		groups = append(groups, fetcherGroup{name: name, keys: byGroup[name]})
+	}
+	return groups
+}
+
+// concurrentGroups returns the number of groups to run at the same time. It is all the groups when there is no limit.
+func (m *Manager) concurrentGroups(groups int) int {
+	if m.maxConcurrentGroups < 1 {
+		return groups
+	}
+	return min(m.maxConcurrentGroups, groups)
+}
+
+// takeSlot waits for a slot and takes it. It returns false if the context is done first.
+func takeSlot(ctx context.Context, slots chan<- struct{}) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case slots <- struct{}{}:
+		return true
+	}
 }
 
 func (m *Manager) fetchSingle(ctx context.Context, k string, cycleMetadata cycle.Metadata) error {
