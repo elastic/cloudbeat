@@ -23,6 +23,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/elastic/beats/v7/pkg/autodiscover/kubernetes"
 	"github.com/stretchr/testify/suite"
 	"k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -197,5 +198,40 @@ func (s *KubeFetcherTestSuite) TestKubeFetcher_TestFetch() {
 
 			s.T().Cleanup(clean(kubeFetcher))
 		})
+	}
+}
+
+// unsupportedWatchResource is a kubernetes.Resource type that the beats watcher
+// does not know how to watch, so creating its watcher fails.
+type unsupportedWatchResource struct {
+	kubernetes.Pod
+}
+
+func TestKubeFetcher_WatcherFailureDoesNotStopOtherWatchers(t *testing.T) {
+	original := vanillaClusterResources
+	vanillaClusterResources = []requiredResource{
+		{&unsupportedWatchResource{}, allNamespaces},
+		{&kubernetes.Pod{}, allNamespaces},
+	}
+	t.Cleanup(func() { vanillaClusterResources = original })
+
+	pod := v1.Pod{
+		TypeMeta:   metav1.TypeMeta{Kind: "Pod", APIVersion: "v1"},
+		ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "kube-system"},
+	}
+	client := k8sfake.NewClientset(&v1.PodList{Items: []v1.Pod{pod}})
+	resourceCh := make(chan fetching.ResourceInfo, 10)
+	fetcher := NewKubeFetcher(testhelper.NewLogger(t), resourceCh, client)
+	t.Cleanup(fetcher.Stop)
+
+	err := fetcher.Fetch(context.TODO(), cycle.Metadata{})
+	close(resourceCh)
+	results := testhelper.CollectResources(resourceCh)
+
+	if err != nil {
+		t.Fatalf("Fetch returned error: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("expected 1 pod resource from the working watcher, got %d", len(results))
 	}
 }
