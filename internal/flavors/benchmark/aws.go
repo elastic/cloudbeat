@@ -41,6 +41,12 @@ const resourceChBufferSize = 10000
 type AWS struct {
 	IdentityProvider awslib.IdentityProviderGetter
 	StatusHandler    statushandler.StatusHandlerAPI
+	// RegionResolver resolves the configured regions. A nil value means
+	// awslib.NewRegionResolver().
+	RegionResolver *awslib.RegionResolver
+
+	// newFetchers builds the fetchers. A nil value means preset.NewCisAwsFetchers.
+	newFetchers func(context.Context, *clog.Logger, awssdk.Config, chan fetching.ResourceInfo, *cloud.Identity, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) registry.FetchersMap
 }
 
 func (a *AWS) NewBenchmark(ctx context.Context, log *clog.Logger, cfg *config.Config) (builder.Benchmark, error) {
@@ -80,10 +86,45 @@ func (a *AWS) initialize(ctx context.Context, log *clog.Logger, cfg *config.Conf
 	}
 	log.Info("successfully retrieved AWS Identity")
 
+	if a.RegionResolver == nil {
+		a.RegionResolver = awslib.NewRegionResolver()
+	}
+	// This benchmark scans one account, so a region not enabled for it is
+	// unusable.
+	a.RegionResolver.SingleAccount = true
+	resolved, err := a.RegionResolver.Resolve(ctx, *awsConfig, cfg.CloudConfig.Aws.Regions, log)
+	if errors.Is(err, awslib.ErrNoUsableRegions) {
+		log.Error(err.Error())
+		return a.degradedRegistry(log, err.Error()), cloud.NewDataProvider(cloud.WithAccount(*awsIdentity)), nil, nil
+	}
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to resolve AWS regions: %w", err)
+	}
+	awsConfig.Region = awslib.BaseRegion(awsConfig.Region, resolved.Included)
+
+	newFetchers := a.newFetchers
+	if newFetchers == nil {
+		newFetchers = preset.NewCisAwsFetchers
+	}
+
 	return registry.NewRegistry(
 		log,
-		registry.WithFetchersMap(preset.NewCisAwsFetchers(ctx, log, *awsConfig, ch, awsIdentity, a.StatusHandler)),
+		registry.WithFetchersMap(newFetchers(ctx, log, *awsConfig, ch, awsIdentity, a.StatusHandler, resolved)),
 	), cloud.NewDataProvider(cloud.WithAccount(*awsIdentity)), nil, nil
+}
+
+// degradedRegistry returns a registry without fetchers that reports msg as
+// degraded on every update. The fetching manager resets the status at the start
+// of each cycle and then updates the registry, so the message is sent again
+// every cycle.
+func (a *AWS) degradedRegistry(log *clog.Logger, msg string) registry.Registry {
+	return registry.NewRegistry(log, registry.WithUpdater(
+		func(_ context.Context) (registry.FetchersMap, error) {
+			if a.StatusHandler != nil {
+				a.StatusHandler.Degraded(msg)
+			}
+			return registry.FetchersMap{}, nil
+		}))
 }
 
 func (a *AWS) getIdentity(ctx context.Context, cfg *config.Config, log *clog.Logger) (*awssdk.Config, *cloud.Identity, error) {

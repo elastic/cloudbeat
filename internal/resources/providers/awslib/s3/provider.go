@@ -55,6 +55,7 @@ func NewProvider(ctx context.Context, log *clog.Logger, cfg aws.Config, factory 
 		clients:       m.GetMultiRegionsClientMap(),
 		controlClient: controlClient,
 		accountId:     accountId,
+		defaultRegion: awslib.DefaultRegionForPartition(cfg.Region),
 	}
 }
 
@@ -82,6 +83,10 @@ func (p Provider) DescribeBuckets(ctx context.Context) ([]awslib.AwsResource, er
 
 	bucketsRegionsMapping := p.getBucketsRegionMapping(ctx, clientBuckets.Buckets)
 	for region, buckets := range bucketsRegionsMapping {
+		if _, ok := p.clients[region]; !ok {
+			p.log.Debugf("Skipping %d S3 bucket(s) in region %s: no client for this region", len(buckets), region)
+			continue
+		}
 		for _, bucket := range buckets {
 			// Getting the bucket encryption, policy, versioning  and public access block is not critical for the rest
 			//  of the flow, so we should keep describing the bucket even if getting these objects fails.
@@ -240,13 +245,10 @@ func (p Provider) getBucketRegion(ctx context.Context, bucketName *string) (stri
 	}
 
 	region := string(location.LocationConstraint)
-	// Region us-east-1 have a LocationConstraint of null...
+	// Region us-east-1 (us-gov-east-1 in the AWS GovCloud partition) has a LocationConstraint of null, so use the
+	// partition's default region, which is derived from the configuration.
 	if region == "" {
-		region = awslib.DefaultRegion
-		// ...but check if it's not the AWS GovCloud partition
-		if _, ok := p.clients[awslib.DefaultRegion]; !ok {
-			region = awslib.DefaultGovRegion
-		}
+		region = p.defaultRegion
 	}
 
 	return region, nil

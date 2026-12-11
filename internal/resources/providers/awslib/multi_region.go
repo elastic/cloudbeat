@@ -42,8 +42,18 @@ type CrossRegionFactory[T any] interface {
 }
 
 type (
-	MultiRegionClientFactory[T any] struct{}
-	multiRegionWrapper[T any]       struct {
+	// MultiRegionClientFactory builds one client per region.
+	// Regions, when non-empty, restricts the clients to those regions. It must already be normalised
+	// (lowercase, trimmed, no wildcard). When empty, every region the selector returns is used.
+	// When the selector fails, Regions is used as given; without Regions, the config's region is used.
+	// RegionsUnverified, when true and Regions is non-empty, means the account's enabled regions
+	// could not be looked up (see ResolvedRegions.Unverified): the selector is not called and one
+	// client is built for each of Regions as given. It has no effect when Regions is empty.
+	MultiRegionClientFactory[T any] struct {
+		Regions           []string
+		RegionsUnverified bool
+	}
+	multiRegionWrapper[T any] struct {
 		clients map[string]T
 	}
 )
@@ -51,11 +61,7 @@ type (
 // NewMultiRegionClients is a utility function that is used to create a map of client instances of a given type T for multiple regions.
 func (w *MultiRegionClientFactory[T]) NewMultiRegionClients(ctx context.Context, selector RegionsSelector, cfg aws.Config, factory func(cfg aws.Config) T, log *clog.Logger) CrossRegionFetcher[T] {
 	clientsMap := make(map[string]T, 0)
-	regionList, err := selector.Regions(ctx, cfg)
-	if err != nil {
-		log.Errorf("Region '%s' selected after failure to retrieve aws regions: %v", cfg.Region, err)
-		regionList = []string{cfg.Region}
-	}
+	regionList := w.regions(ctx, selector, cfg, log)
 	for _, region := range regionList {
 		cfg.Region = region
 		clientsMap[region] = factory(cfg)
@@ -66,6 +72,32 @@ func (w *MultiRegionClientFactory[T]) NewMultiRegionClients(ctx context.Context,
 	}
 
 	return wrapper
+}
+
+// regions returns the regions to build clients for. Unverified configured
+// regions are used as given, because looking them up already failed.
+func (w *MultiRegionClientFactory[T]) regions(ctx context.Context, selector RegionsSelector, cfg aws.Config, log *clog.Logger) []string {
+	if len(w.Regions) > 0 && w.RegionsUnverified {
+		return w.Regions
+	}
+
+	regionList, err := selector.Regions(ctx, cfg)
+	if err != nil && len(w.Regions) > 0 {
+		// With a configured list, a failed lookup must not narrow the scan to
+		// the base region: the account is treated like the unverified case.
+		// The selector logs the lookup error.
+		log.Errorf("Configured regions %v selected after failure to retrieve aws regions", w.Regions)
+		return w.Regions
+	}
+	if err != nil {
+		log.Errorf("Region '%s' selected after failure to retrieve aws regions: %v", cfg.Region, err)
+		regionList = []string{cfg.Region}
+	}
+	regionList = IntersectRegions(regionList, w.Regions)
+	if len(w.Regions) > 0 && len(regionList) == 0 {
+		log.Warnf("None of the configured regions is available for this client, no clients are created. Configured regions: %v", w.Regions)
+	}
+	return regionList
 }
 
 // MultiRegionFetch retrieves resources from multiple regions concurrently using the provided fetcher function.

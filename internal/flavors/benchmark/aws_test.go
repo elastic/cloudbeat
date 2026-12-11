@@ -18,19 +18,25 @@
 package benchmark
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
+	"github.com/aws/smithy-go"
 	libbeataws "github.com/elastic/beats/v7/x-pack/libbeat/common/aws"
 	"github.com/elastic/beats/v7/x-pack/libbeat/common/identityfederation"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	"github.com/elastic/cloudbeat/internal/config"
 	"github.com/elastic/cloudbeat/internal/dataprovider/providers/cloud"
+	"github.com/elastic/cloudbeat/internal/infra/clog"
 	"github.com/elastic/cloudbeat/internal/resources/fetching"
+	"github.com/elastic/cloudbeat/internal/resources/fetching/registry"
 	"github.com/elastic/cloudbeat/internal/resources/providers/awslib"
 	"github.com/elastic/cloudbeat/internal/resources/utils/testhelper"
 	"github.com/elastic/cloudbeat/internal/statushandler"
@@ -216,7 +222,165 @@ func TestAWS_Initialize(t *testing.T) {
 			testInitialize(t, &AWS{
 				IdentityProvider: tt.identityProvider,
 				StatusHandler:    statushandler.NewMockStatusHandlerAPI(t),
+				RegionResolver:   nil,
+				newFetchers:      nil,
 			}, &tt.cfg, tt.wantErr, tt.want)
 		})
 	}
+}
+
+func regionsTestConfig(regions []string) *config.Config {
+	return &config.Config{
+		Benchmark: "cis_aws",
+		CloudConfig: config.CloudConfig{
+			Aws: config.AwsConfig{
+				AccountType: config.SingleAccount,
+				Cred: libbeataws.ConfigAWS{
+					AccessKeyID:     "keyid",
+					SecretAccessKey: "key",
+					DefaultRegion:   "us-east-1",
+				},
+				Regions: regions,
+			},
+		},
+	}
+}
+
+func fakeRegionLookup(enabled ...string) func(context.Context, aws.Config) ([]string, error) {
+	return func(context.Context, aws.Config) ([]string, error) {
+		return enabled, nil
+	}
+}
+
+// regionNotEnabledLookup fails every lookup the way EC2 answers from a region
+// that is not enabled for the account.
+func regionNotEnabledLookup(context.Context, aws.Config) ([]string, error) {
+	return nil, &smithy.GenericAPIError{Code: "AuthFailure", Message: "AWS was not able to validate the provided access credentials"}
+}
+
+func TestAWS_Initialize_RegionNotEnabledIsDegraded(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	sh := statushandler.NewMockStatusHandlerAPI(t)
+	var degraded []string
+	sh.EXPECT().Degraded(mock.Anything).Run(func(msg string) {
+		degraded = append(degraded, msg)
+	}).Return()
+
+	// The resolver is injected without SingleAccount; the single-account
+	// benchmark sets it, so a region not enabled for the account is unusable.
+	a := &AWS{
+		IdentityProvider: mockAwsIdentityProvider(nil),
+		StatusHandler:    sh,
+		RegionResolver:   awslib.NewRegionResolverWithLookup(regionNotEnabledLookup),
+		newFetchers: func(context.Context, *clog.Logger, aws.Config, chan fetching.ResourceInfo, *cloud.Identity, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) registry.FetchersMap {
+			t.Fatal("fetchers must not be built when no configured region is usable")
+			return nil
+		},
+	}
+
+	reg, _, _, err := a.initialize(t.Context(), testhelper.NewLogger(t), regionsTestConfig([]string{"af-south-1"}), make(chan fetching.ResourceInfo))
+	require.NoError(t, err)
+	defer reg.Stop()
+
+	assert.True(t, a.RegionResolver.SingleAccount)
+	reg.Update(t.Context())
+	assert.Empty(t, reg.Keys())
+	require.Len(t, degraded, 1)
+	assert.Contains(t, degraded[0], "af-south-1: region not enabled")
+}
+
+func TestAWS_Initialize_NoUsableRegionsIsDegraded(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	sh := statushandler.NewMockStatusHandlerAPI(t)
+	var degraded []string
+	sh.EXPECT().Degraded(mock.Anything).Run(func(msg string) {
+		degraded = append(degraded, msg)
+	}).Return()
+
+	a := &AWS{
+		IdentityProvider: mockAwsIdentityProvider(nil),
+		StatusHandler:    sh,
+		RegionResolver:   awslib.NewRegionResolverWithLookup(fakeRegionLookup("eu-west-1")),
+		newFetchers: func(context.Context, *clog.Logger, aws.Config, chan fetching.ResourceInfo, *cloud.Identity, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) registry.FetchersMap {
+			t.Fatal("fetchers must not be built when no configured region is usable")
+			return nil
+		},
+	}
+
+	reg, _, _, err := a.initialize(t.Context(), testhelper.NewLogger(t), regionsTestConfig([]string{"xx-fake-1"}), make(chan fetching.ResourceInfo))
+	require.NoError(t, err)
+	defer reg.Stop()
+
+	// The fetching manager resets the status at the start of every cycle and
+	// then calls Update, so the degraded status must be sent on every Update.
+	reg.Update(t.Context())
+	assert.Empty(t, reg.Keys())
+	require.Len(t, degraded, 1)
+	assert.Contains(t, degraded[0], "xx-fake-1")
+
+	reg.Update(t.Context())
+	assert.Empty(t, reg.Keys())
+	require.Len(t, degraded, 2)
+	assert.Contains(t, degraded[1], "xx-fake-1")
+}
+
+func TestAWS_Initialize_AppliesConfiguredRegions(t *testing.T) {
+	tests := []struct {
+		name   string
+		lookup func(context.Context, aws.Config) ([]string, error)
+		want   awslib.ResolvedRegions
+	}{
+		{
+			name:   "verified",
+			lookup: fakeRegionLookup("eu-west-1", "us-east-1"),
+			want:   awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false},
+		},
+		{
+			name:   "lookup denied",
+			lookup: regionLookupDenied,
+			want:   awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AWS_REGION", "us-east-1")
+
+			var (
+				gotCfg     aws.Config
+				gotRegions awslib.ResolvedRegions
+				called     bool
+			)
+			sh := statushandler.NewMockStatusHandlerAPI(t)
+			a := &AWS{
+				IdentityProvider: mockAwsIdentityProvider(nil),
+				StatusHandler:    sh,
+				RegionResolver:   awslib.NewRegionResolverWithLookup(tt.lookup),
+				newFetchers: func(_ context.Context, _ *clog.Logger, cfg aws.Config, _ chan fetching.ResourceInfo, _ *cloud.Identity, _ statushandler.StatusHandlerAPI, regions awslib.ResolvedRegions) registry.FetchersMap {
+					called = true
+					gotCfg = cfg
+					gotRegions = regions
+					return registry.FetchersMap{}
+				},
+			}
+
+			reg, _, _, err := a.initialize(t.Context(), testhelper.NewLogger(t), regionsTestConfig([]string{"eu-west-1"}), make(chan fetching.ResourceInfo))
+			require.NoError(t, err)
+			defer reg.Stop()
+
+			require.True(t, called)
+			assert.Equal(t, "eu-west-1", gotCfg.Region)
+			assert.Equal(t, tt.want, gotRegions)
+
+			reg.Update(t.Context())
+			sh.AssertNotCalled(t, "Degraded", mock.Anything)
+		})
+	}
+}
+
+// regionLookupDenied fails every lookup the way EC2 answers when IAM or an SCP
+// denies DescribeRegions.
+func regionLookupDenied(context.Context, aws.Config) ([]string, error) {
+	return nil, &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "You are not authorized to perform this operation."}
 }

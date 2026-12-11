@@ -50,12 +50,16 @@ func GetStrategy(cfg *config.Config, log *clog.Logger, statusHandler statushandl
 				StatusHandler:     statusHandler,
 				AWSCredsValidator: awslib.CredentialsValidatorFunc(awslib.CredentialsValid),
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
+				RegionResolver:    nil,
+				newOrgFetchers:    nil,
 			}, nil
 		}
 
 		return &AWS{
 			IdentityProvider: awslib.IdentityProvider{Logger: log},
 			StatusHandler:    statusHandler,
+			RegionResolver:   nil,
+			newFetchers:      nil,
 		}, nil
 	case config.CIS_EKS:
 		return &EKS{

@@ -76,6 +76,7 @@ type AwsConfig struct {
 	Cred                  aws.ConfigAWS `config:"credentials"`
 	AccountType           string        `config:"account_type"`
 	CloudConnectors       bool          `config:"supports_cloud_connectors"`
+	Regions               []string      `config:"regions"`
 	CloudConnectorsConfig CloudConnectorsConfig
 }
 

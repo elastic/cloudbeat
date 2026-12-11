@@ -103,7 +103,7 @@ func (k *EKS) initialize(ctx context.Context, log *clog.Logger, cfg *config.Conf
 }
 
 func (k *EKS) getEksAwsConfig(ctx context.Context, cfg *config.Config, log *clog.Logger) (awssdk.Config, *cloud.Identity, error) {
-	if cfg.CloudConfig == (config.CloudConfig{}) || cfg.CloudConfig.Aws.Cred == (aws.ConfigAWS{}) {
+	if cfg.CloudConfig.Aws.Cred == (aws.ConfigAWS{}) {
 		// Optional for EKS
 		return awssdk.Config{}, nil, nil
 	}

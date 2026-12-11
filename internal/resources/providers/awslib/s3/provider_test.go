@@ -128,23 +128,15 @@ func (s *ProviderTestSuite) TestProvider_DescribeBuckets() {
 			regions:     []string{awslib.DefaultRegion},
 		},
 		{
-			name: "Should return an S3 bucket without encryption, policy, versioning, and public access block config due to regions mismatch",
+			name: "Should skip an S3 bucket whose region has no client",
 			s3ClientMockReturnVals: s3ClientMockReturnVals{
 				"ListBuckets":       {{{mock.Anything, mock.Anything}, {&s3Client.ListBucketsOutput{Buckets: []types.Bucket{{Name: &bucketName}}}, nil}}},
 				"GetBucketLocation": {{{mock.Anything, mock.Anything}, {&s3Client.GetBucketLocationOutput{LocationConstraint: region}, nil}}},
 			},
 			s3ControlClientMockReturnVals: s3ControlClientMockReturnVals{"GetPublicAccessBlock": {{mock.Anything, mock.Anything}, {nil, errors.New("bla")}}},
-			expected: []awslib.AwsResource{BucketDescription{
-				Name:                                  bucketName,
-				SSEAlgorithm:                          nil,
-				BucketPolicy:                          map[string]any(nil),
-				BucketVersioning:                      nil,
-				PublicAccessBlockConfiguration:        nil,
-				AccountPublicAccessBlockConfiguration: nil,
-				Region:                                string(region),
-			}},
-			expectError: false,
-			regions:     []string{awslib.DefaultRegion},
+			expected:                      []awslib.AwsResource(nil),
+			expectError:                   false,
+			regions:                       []string{awslib.DefaultRegion},
 		},
 		{
 			name: "Should return an S3 bucket with encryption",
@@ -515,6 +507,7 @@ func (s *ProviderTestSuite) TestProvider_DescribeBuckets() {
 			clients:       testhelper.CreateMockClients[Client](s3ClientMock, test.regions),
 			controlClient: controlClient,
 			accountId:     "asd",
+			defaultRegion: awslib.DefaultRegion,
 		}
 
 		t := s.T()
@@ -530,5 +523,96 @@ func (s *ProviderTestSuite) TestProvider_DescribeBuckets() {
 		// Using `ElementsMatch` instead of the usual `Equals` since iterating over the regions map does not produce a
 		//	guaranteed order
 		s.ElementsMatch(test.expected, results, "Test '%s' failed, elements do not match", test.name)
+	}
+}
+
+func (s *ProviderTestSuite) TestProvider_DescribeBuckets_RegionsWithoutClient() {
+	euBucket, emptyBucket, usWestBucket := "eu-bucket", "empty-location-bucket", "us-west-bucket"
+
+	tests := []struct {
+		name          string
+		regions       []string
+		defaultRegion string
+		buckets       map[string]types.BucketLocationConstraint
+		expected      []string
+		expectedRegs  []string
+	}{
+		{
+			name:          "Should only describe buckets in regions that have a client",
+			regions:       []string{"eu-west-1"},
+			defaultRegion: awslib.DefaultRegion,
+			buckets: map[string]types.BucketLocationConstraint{
+				euBucket:     "eu-west-1",
+				emptyBucket:  "",
+				usWestBucket: "us-west-2",
+			},
+			expected:     []string{euBucket},
+			expectedRegs: []string{"eu-west-1"},
+		},
+		{
+			name:          "Should report an empty location as us-east-1 when it has a client",
+			regions:       []string{awslib.DefaultRegion, "eu-west-1"},
+			defaultRegion: awslib.DefaultRegion,
+			buckets:       map[string]types.BucketLocationConstraint{emptyBucket: ""},
+			expected:      []string{emptyBucket},
+			expectedRegs:  []string{awslib.DefaultRegion},
+		},
+		{
+			name:          "Should take the partition from the default region, not from the clients",
+			regions:       []string{"us-gov-west-1"},
+			defaultRegion: awslib.DefaultGovRegion,
+			buckets:       map[string]types.BucketLocationConstraint{emptyBucket: ""},
+			expected:      nil,
+			expectedRegs:  nil,
+		},
+	}
+
+	for _, test := range tests {
+		s.Run(test.name, func() {
+			s3ClientMock := &MockClient{}
+			var listed []types.Bucket
+			for _, name := range []string{euBucket, emptyBucket, usWestBucket} {
+				location, ok := test.buckets[name]
+				if !ok {
+					continue
+				}
+				listed = append(listed, types.Bucket{Name: aws.String(name)})
+				s3ClientMock.On("GetBucketLocation", mock.Anything, &s3Client.GetBucketLocationInput{Bucket: aws.String(name)}).
+					Return(&s3Client.GetBucketLocationOutput{LocationConstraint: location}, nil).Once()
+			}
+			s3ClientMock.On("ListBuckets", mock.Anything, mock.Anything).Return(&s3Client.ListBucketsOutput{Buckets: listed}, nil).Once()
+
+			// Only the buckets expected to be described get per-bucket calls. Any call for another bucket has no
+			// expectation registered, so the mock fails the test.
+			for _, name := range test.expected {
+				s3ClientMock.On("GetBucketEncryption", mock.Anything, &s3Client.GetBucketEncryptionInput{Bucket: aws.String(name)}).Return(nil, errors.New("bla")).Once()
+				s3ClientMock.On("GetBucketPolicy", mock.Anything, &s3Client.GetBucketPolicyInput{Bucket: aws.String(name)}).Return(nil, errors.New("bla")).Once()
+				s3ClientMock.On("GetBucketVersioning", mock.Anything, &s3Client.GetBucketVersioningInput{Bucket: aws.String(name)}).Return(nil, errors.New("bla")).Once()
+				s3ClientMock.On("GetPublicAccessBlock", mock.Anything, &s3Client.GetPublicAccessBlockInput{Bucket: aws.String(name)}).Return(nil, errors.New("bla")).Once()
+			}
+
+			controlClient := &MockControlClient{}
+			controlClient.On("GetPublicAccessBlock", mock.Anything, mock.Anything).Return(nil, errors.New("bla")).Maybe()
+
+			p := Provider{
+				log:           testhelper.NewLogger(s.T()),
+				clients:       testhelper.CreateMockClients[Client](s3ClientMock, test.regions),
+				controlClient: controlClient,
+				accountId:     "asd",
+				defaultRegion: test.defaultRegion,
+			}
+
+			results, err := p.DescribeBuckets(s.T().Context())
+			s.Require().NoError(err)
+
+			var names, regions []string
+			for _, r := range results {
+				names = append(names, r.GetResourceName())
+				regions = append(regions, r.GetRegion())
+			}
+			s.ElementsMatch(test.expected, names)
+			s.ElementsMatch(test.expectedRegs, regions)
+			s3ClientMock.AssertExpectations(s.T())
+		})
 	}
 }
