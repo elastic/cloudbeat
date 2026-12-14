@@ -158,15 +158,6 @@
       ]
     },
     {
-      "description": "Group Trivy packages together",
-      "groupName": "trivy",
-      "matchPackageNames": [
-        "github.com/aquasecurity/trivy",
-        "github.com/aquasecurity/trivy-db",
-        "github.com/aquasecurity/go-dep-parser"
-      ]
-    },
-    {
       "description": "Group google.golang.org/genproto packages together",
       "groupName": "google-genproto",
       "matchPackageNames": [
@@ -182,15 +173,14 @@
       ]
     },
     {
-      "description": "Group the packages coupled by gobwas/glob together - trivy and opa both require gobwas/glob v1.0.0, which removes glob.Glob that go.opentelemetry.io/collector/confmap still uses, so they must move in one PR once confmap migrates (opentelemetry-collector#15928)",
+      "description": "Group trivy, opa and gobwas/glob together - they are coupled through go.mod (trivy requires a specific opa, and both require gobwas/glob v1.x, which replaced glob.Glob with *glob.Pattern in v1.0.0), so they must move in one PR. otel confmap is not part of it: it is released with the other collector modules and belongs to the opentelemetry group",
       "groupName": "trivy-opa-glob",
       "matchPackageNames": [
         "github.com/aquasecurity/trivy",
         "github.com/aquasecurity/trivy-db",
         "github.com/aquasecurity/go-dep-parser",
         "github.com/open-policy-agent/opa",
-        "github.com/gobwas/glob",
-        "go.opentelemetry.io/collector/confmap"
+        "github.com/gobwas/glob"
       ]
     },
     {
@@ -333,36 +323,6 @@
         "sigs.k8s.io/kustomize/kyaml"
       ],
       "allowedVersions": "<0.21.3"
-    },
-    {
-      "description": "Cap OPA below v1.21.0 - v1.21+ requires gobwas/glob v1.0.0, which removes glob.Glob and breaks go.opentelemetry.io/collector/confmap (undefined: glob.Glob). Re-enable once otel confmap migrates (opentelemetry-collector#15928) and beats picks it up. Must stay after the 'Enable indirect Go dependencies' rule",
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchPackageNames": [
-        "github.com/open-policy-agent/opa"
-      ],
-      "allowedVersions": "<1.21.0"
-    },
-    {
-      "description": "Cap trivy below v0.76.0 - v0.76.0 requires opa v1.21.1 and gobwas/glob v1.0.0, which removes glob.Glob and breaks go.opentelemetry.io/collector/confmap (undefined: glob.Glob). Re-enable once otel confmap migrates (opentelemetry-collector#15928). Must stay after the 'Enable indirect Go dependencies' rule",
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchPackageNames": [
-        "github.com/aquasecurity/trivy"
-      ],
-      "allowedVersions": "<0.76.0"
-    },
-    {
-      "description": "Cap gobwas/glob below v1.0.0 - v1.0.0 replaces the glob.Glob interface with *glob.Pattern and breaks go.opentelemetry.io/collector/confmap (undefined: glob.Glob). Re-enable together with the trivy and OPA caps once otel confmap migrates (opentelemetry-collector#15928). Must stay after the 'Enable indirect Go dependencies' rule",
-      "matchManagers": [
-        "gomod"
-      ],
-      "matchPackageNames": [
-        "github.com/gobwas/glob"
-      ],
-      "allowedVersions": "<1.0.0"
     },
     {
       "description": "Disable otelaws updates - v0.72.0 deprecates the package (staticcheck SA1019); we are in maintenance mode, so stay on v0.71.0. Must stay after the 'Enable indirect Go dependencies' rule",
@@ -688,7 +648,7 @@
       "enabled": false
     },
     {
-      "description": "Disable terraform provider and module major updates - they only affect test environments and need hand-tested upgrades. Do them in a dedicated PR",
+      "description": "Disable terraform provider and module major updates - the modules under deploy/infrastructure-manager are deployed by test-gcp-dm and shipped to users, so a major bump needs a hand-tested upgrade. Do them in a dedicated PR",
       "matchManagers": [
         "terraform"
       ],
