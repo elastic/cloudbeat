@@ -67,6 +67,9 @@ Azure data without a client secret. It creates:
 - A federated identity credential that trusts the Elastic WII issuer for one Elastic deployment or project.
 - A Monitoring Reader role assignment for the identity on the subscription.
 
+The role assignment is a subscription-level deployment, so the user who deploys the template needs Owner or User
+Access Administrator on the subscription.
+
 The template has no Elastic parameters in the portal form. It reads the Elastic values from the query string of its
 own URL (`deployment().properties.templateLink`):
 
@@ -98,9 +101,19 @@ https://elastic-cspm-cft.s3.eu-central-1.amazonaws.com/arm-federated-identity-wi
 The deployment fails with a message when a value is missing or not allowed, or when the template is deployed from
 "Edit template" in the portal (the portal then sends no `templateLink`).
 
+The portal cannot pre-fill parameters from a link, so the form shows the Elastic values nowhere before **Create**. This
+is a deliberate trade-off for a one-click setup. The allowed values and characters keep the issuer under the Elastic
+WII domains, so a crafted link can at most make the subscription trust a different Elastic organization. Open the link
+only from your own Kibana. After the deployment, the outputs `Issuer` and `Subject`, and the federated credential of
+the identity, show which Elastic resource the subscription trusts.
+
 [`scripts/publish_cft.sh`](../../scripts/publish_cft.sh) uploads the template to the `elastic-cspm-cft` S3 bucket as
 `arm-federated-identity-wii-azure-<major.minor.0>.json`. The portal downloads the template in the browser, so the
 bucket must allow CORS for `https://portal.azure.com`.
+
+The connector ID, and thus the identity name, is derived from the subscription, the resource group, the Elastic
+organization, the environment, and the subject. A second deployment of the same link into the same resource group reuses the identity and the role
+assignment, also when the portal gives the deployment a new name.
 
 The outputs `TenantId`, `ClientId`, and `ElasticCloudConnectorId` go into the Kibana cloud connector.
 
@@ -111,3 +124,5 @@ the error messages, and then deletes what it created.
 > [!NOTE]
 > Deleting the resource group does not delete the Monitoring Reader role assignment, because it is on the
 > subscription. Delete it in **Access control (IAM)** of the subscription. The `RoleAssignmentId` output has its ID.
+> The subscription-level deployment `ElasticCloudRoleAssignment-<connector ID>` also stays in **Deployments** of the
+> subscription. It holds no resource, so you can delete it or leave it.
