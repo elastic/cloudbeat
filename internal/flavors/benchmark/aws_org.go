@@ -28,6 +28,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+	"go.uber.org/zap"
 
 	"github.com/elastic/cloudbeat/internal/config"
 	"github.com/elastic/cloudbeat/internal/dataprovider"
@@ -59,13 +60,14 @@ type AWSOrg struct {
 	StatusHandler     statushandler.StatusHandlerAPI
 	AWSCredsValidator awslib.CredentialsValidator
 	RoleNamesProvider awslib.OrgIAMRoleNamesProvider
-	// RegionResolver resolves the configured regions once for the whole
-	// organization. A nil value means awslib.NewRegionResolver().
-	RegionResolver *awslib.RegionResolver
+
+	// newRegionResolver makes the region resolver of one account. A nil value
+	// means awslib.NewRegionResolver().
+	newRegionResolver func(account string) *awslib.RegionResolver
 
 	// newOrgFetchers builds the fetchers of every account. A nil value means
 	// preset.NewCisAwsOrganizationFetchers.
-	newOrgFetchers func(context.Context, *clog.Logger, chan fetching.ResourceInfo, []preset.AwsAccount, map[string]registry.FetchersMap, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) map[string]registry.FetchersMap
+	newOrgFetchers func(context.Context, *clog.Logger, chan fetching.ResourceInfo, []preset.AwsAccount, map[string]registry.FetchersMap, statushandler.StatusHandlerAPI) map[string]registry.FetchersMap
 }
 
 func (a *AWSOrg) NewBenchmark(ctx context.Context, log *clog.Logger, cfg *config.Config) (builder.Benchmark, error) {
@@ -109,15 +111,11 @@ func (a *AWSOrg) initialize(ctx context.Context, log *clog.Logger, cfg *config.C
 	// IAMProvider which is iam.RoleGetter should be created using cloudbeat-root role credentials (requires iam:GetRole).
 	a.IAMProvider = iam.NewIAMProvider(ctx, log, *awsConfigCloudbeatRoot, nil)
 
-	if a.RegionResolver == nil {
-		a.RegionResolver = awslib.NewRegionResolver()
-	}
-	// The regions are looked up with one member account, and opt-in regions
-	// are enabled per account: a region not enabled in that account must not
-	// be taken as unusable for the whole organization.
-	a.RegionResolver.SingleAccount = false
-
 	cache := make(map[string]registry.FetchersMap)
+	// One region resolver per account, kept across cycles: opt-in regions are
+	// enabled per account, and an account is looked up again only until its
+	// outcome is final.
+	regionResolvers := make(map[string]*awslib.RegionResolver)
 	reg := registry.NewRegistry(log, registry.WithUpdater(
 		func(ctx context.Context) (registry.FetchersMap, error) {
 			ctx, span := tracer.Start(ctx, "benchmark.AWSOrg.initialize")
@@ -135,33 +133,20 @@ func (a *AWSOrg) initialize(ctx context.Context, log *clog.Logger, cfg *config.C
 				return a.AWSCredsValidator.Validate(ctx, item.Config, log)
 			})
 
-			var regions awslib.ResolvedRegions
-			if len(filtered) > 0 {
-				// The regions are resolved once for the whole organization, with
-				// a member account's config. The resolver remembers the outcome.
-				lookupAccount := regionLookupAccount(filtered, awsIdentity.Account)
-				resolved, err := a.RegionResolver.Resolve(ctx, lookupAccount.Config, cfg.CloudConfig.Aws.Regions, spannedLog)
-				if err != nil {
-					if !errors.Is(err, awslib.ErrNoUsableRegions) {
-						err = fmt.Errorf("failed to resolve AWS regions: %w", err)
-					}
-					spannedLog.Error(err.Error())
-					if a.StatusHandler != nil {
-						a.StatusHandler.Degraded(err.Error())
-					}
-					return registry.FetchersMap{}, nil
+			filtered, err = a.resolveAccountRegions(ctx, spannedLog, filtered, regionResolvers, cfg.CloudConfig.Aws.Regions)
+			if err != nil {
+				spannedLog.Error(err.Error())
+				if a.StatusHandler != nil {
+					a.StatusHandler.Degraded(err.Error())
 				}
-				regions = resolved
-				for i := range filtered {
-					filtered[i].Config.Region = awslib.BaseRegion(filtered[i].Config.Region, regions.Included)
-				}
+				return registry.FetchersMap{}, nil
 			}
 
 			newOrgFetchers := a.newOrgFetchers
 			if newOrgFetchers == nil {
 				newOrgFetchers = preset.NewCisAwsOrganizationFetchers
 			}
-			fm := newOrgFetchers(ctx, spannedLog, ch, filtered, cache, a.StatusHandler, regions)
+			fm := newOrgFetchers(ctx, spannedLog, ch, filtered, cache, a.StatusHandler)
 			m := make(registry.FetchersMap)
 			for accountId, fetchersMap := range fm {
 				for key, fetcher := range fetchersMap {
@@ -355,18 +340,43 @@ func (a *AWSOrg) checkDependencies() error {
 	return nil
 }
 
-// regionLookupAccount returns the account whose config is used to look up the
-// enabled regions: the first account other than the management account. The
-// management account may be scanned with the root role, which may not be
-// allowed to call DescribeRegions. It is used only when it is the only account.
-// accounts must not be empty.
-func regionLookupAccount(accounts []preset.AwsAccount, managementAccount string) preset.AwsAccount {
-	for _, account := range accounts {
-		if account.Identity.Account != managementAccount {
-			return account
-		}
+// resolveAccountRegions resolves the configured regions for each account with
+// its own config and its own resolver from resolvers, made on first use. It
+// returns the accounts that have regions to scan, each with its Regions and a
+// base region among them. An account without usable regions is logged and left
+// out. When accounts is not empty and none is left, the error describes every
+// account; it names the configured regions.
+func (a *AWSOrg) resolveAccountRegions(ctx context.Context, log *clog.Logger, accounts []preset.AwsAccount, resolvers map[string]*awslib.RegionResolver, configured []string) ([]preset.AwsAccount, error) {
+	newRegionResolver := a.newRegionResolver
+	if newRegionResolver == nil {
+		newRegionResolver = func(string) *awslib.RegionResolver { return awslib.NewRegionResolver() }
 	}
-	return accounts[0]
+
+	usable := make([]preset.AwsAccount, 0, len(accounts))
+	failures := make([]string, 0, len(accounts))
+	for _, account := range accounts {
+		id := account.Identity.Account
+		resolver, ok := resolvers[id]
+		if !ok {
+			resolver = newRegionResolver(id)
+			resolvers[id] = resolver
+		}
+		accountLog := log.WithOptions(zap.Fields(zap.String("cloud.account.id", id)))
+		resolved, err := resolver.Resolve(ctx, account.Config, configured, accountLog)
+		if err != nil {
+			accountLog.Warnf("AWS account %s is not scanned: %v", id, err)
+			failures = append(failures, fmt.Sprintf("account %s: %v", id, err))
+			continue
+		}
+		account.Config.Region = awslib.BaseRegion(account.Config.Region, resolved.Included)
+		account.Regions = resolved
+		usable = append(usable, account)
+	}
+
+	if len(accounts) > 0 && len(usable) == 0 {
+		return nil, awslib.NoUsableAccountsError(configured, failures)
+	}
+	return usable, nil
 }
 
 func assumeRole(client stscreds.AssumeRoleAPIClient, cfg awssdk.Config, arn string) awssdk.Config {

@@ -18,33 +18,67 @@
 package awslib
 
 import (
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
-// NormalizeRegions trims, unquotes, lowercases, deduplicates and sorts a list
-// of region names. It returns nil when the list is empty or contains the "*"
-// wildcard, meaning no filtering. Items wrapped in one pair of single or double
-// quotes are accepted because Kibana asks users to quote a leading "*" in the
-// form and the integration passes the quotes through. The input is not
-// modified.
+// NormalizeRegions splits, trims, unquotes, lowercases, deduplicates and sorts
+// a list of region names. It returns nil when the list is empty or contains the
+// "*" wildcard, meaning no filtering. Each item may hold several names
+// separated by commas or whitespace, as in "eu-west-1, eu-central-1". An item,
+// or each name in it, wrapped in one pair of single or double quotes is accepted
+// because Kibana asks users to quote a leading "*" in the form and the
+// integration passes the quotes through. Names are not validated (see
+// IsValidRegionName). The input is not modified.
 func NormalizeRegions(in []string) []string {
 	out := make([]string, 0, len(in))
-	for _, r := range in {
-		r = strings.ToLower(unquote(strings.TrimSpace(r)))
-		if r == "*" {
-			return nil
+	for _, item := range in {
+		for _, r := range strings.FieldsFunc(unquoteItem(strings.TrimSpace(item)), isRegionSeparator) {
+			r = strings.ToLower(unquote(r))
+			if r == "*" {
+				return nil
+			}
+			if r == "" {
+				continue
+			}
+			out = append(out, r)
 		}
-		if r == "" {
-			continue
-		}
-		out = append(out, r)
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// unquoteItem removes one pair of matching surrounding quotes from an item
+// whose content has no other quote, as in "eu-west-1, eu-central-1". An item
+// such as "eu-west-1", "eu-central-1" is returned unchanged, so that each name
+// is unquoted after the split.
+func unquoteItem(item string) string {
+	unquoted := unquote(item)
+	if unquoted != item && strings.ContainsAny(unquoted, `"'`) {
+		return item
+	}
+	return unquoted
+}
+
+func isRegionSeparator(r rune) bool {
+	return r == ',' || unicode.IsSpace(r)
+}
+
+// regionNamePattern is the shape of an AWS region name: a prefix of two or
+// more letters, one or more lowercase words and a number, joined by single
+// hyphens, as in us-east-1, us-gov-west-1, eu-isoe-west-1 or eusc-de-east-1.
+var regionNamePattern = regexp.MustCompile(`^[a-z]{2,}(-[a-z]+)+-[0-9]+$`)
+
+// IsValidRegionName reports whether name has the shape of an AWS region name.
+// It does not tell whether the region exists. The AWS SDK rejects a client
+// region that is not a valid host name label before sending a request.
+func IsValidRegionName(name string) bool {
+	return regionNamePattern.MatchString(name)
 }
 
 // unquote removes one pair of matching surrounding quotes (" or ') from s and

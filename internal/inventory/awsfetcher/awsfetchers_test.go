@@ -44,13 +44,15 @@ import (
 )
 
 // TestNew_OnlyCallsConfiguredRegions builds the fetchers against a fake AWS that
-// reports three enabled regions, runs every fetcher once and checks that no
-// request is sent to a region outside the configured list.
+// reports three enabled regions, runs every fetcher once and checks that the
+// fetchers do not look the regions up again (they were resolved for the
+// account) and send no request to a region outside the configured list.
 func TestNew_OnlyCallsConfiguredRegions(t *testing.T) {
 	requests := runAgainstFakeAWS(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false})
 
 	require.NotEmpty(t, requests, "the fetchers must send requests")
 	for _, r := range requests {
+		assert.NotEqual(t, "DescribeRegions", r.operation, "DescribeRegions sent from %s", r.region)
 		assert.Equal(t, "eu-west-1", r.region, "%s request sent to a region outside the configured list", r.operation)
 	}
 }

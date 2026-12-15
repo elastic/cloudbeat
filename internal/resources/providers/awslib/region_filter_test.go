@@ -20,6 +20,7 @@ package awslib
 import (
 	"testing"
 
+	route53types "github.com/aws/aws-sdk-go-v2/service/route53/types"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -46,6 +47,17 @@ func TestNormalizeRegions(t *testing.T) {
 		{name: "mismatched quotes are kept", in: []string{`'eu-west-1"`}, want: []string{`'eu-west-1"`}},
 		{name: "only one layer of quotes is removed", in: []string{`""x""`}, want: []string{`"x"`}},
 		{name: "deduped after unquoting", in: []string{`"eu-west-1"`, "eu-west-1"}, want: []string{"eu-west-1"}},
+		{name: "one item with comma separated regions", in: []string{"eu-west-1, eu-central-1"}, want: []string{"eu-central-1", "eu-west-1"}},
+		{name: "one item with comma separated regions without spaces", in: []string{"eu-west-1,eu-central-1,"}, want: []string{"eu-central-1", "eu-west-1"}},
+		{name: "one item with whitespace separated regions", in: []string{"eu-west-1 eu-central-1\tus-east-1"}, want: []string{"eu-central-1", "eu-west-1", "us-east-1"}},
+		{name: "quotes around the whole item", in: []string{`"eu-west-1, eu-central-1"`}, want: []string{"eu-central-1", "eu-west-1"}},
+		{name: "single quotes around the whole item", in: []string{`'EU-West-1 , US-East-1'`}, want: []string{"eu-west-1", "us-east-1"}},
+		{name: "quotes around each piece", in: []string{`"eu-west-1", "eu-central-1"`}, want: []string{"eu-central-1", "eu-west-1"}},
+		{name: "split pieces are deduped with other items", in: []string{"eu-west-1, us-east-1", "us-east-1"}, want: []string{"eu-west-1", "us-east-1"}},
+		{name: "wildcard as a piece", in: []string{"*, eu-west-1"}, want: nil},
+		{name: "quoted wildcard as a piece", in: []string{`"*", eu-west-1`}, want: nil},
+		{name: "only separators", in: []string{" , ,"}, want: nil},
+		{name: "invalid names are kept", in: []string{"eu_west_1", "EU-WEST"}, want: []string{"eu-west", "eu_west_1"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -58,6 +70,48 @@ func TestNormalizeRegionsDoesNotMutateInput(t *testing.T) {
 	in := []string{"US-East-1", "ap-south-1"}
 	_ = NormalizeRegions(in)
 	assert.Equal(t, []string{"US-East-1", "ap-south-1"}, in)
+}
+
+func TestIsValidRegionName(t *testing.T) {
+	valid := []string{
+		"us-east-1", "eu-central-2", "ap-southeast-4", "us-gov-west-1", "cn-north-1",
+		"il-central-1", "mx-central-1", "eu-isoe-west-1", "us-iso-east-1", "ca-west-1",
+		"eusc-de-east-1", "us-isob-east-1", "us-isof-south-1", "cn-northwest-1",
+	}
+	for _, name := range valid {
+		assert.True(t, IsValidRegionName(name), "%q is valid", name)
+	}
+	invalid := []string{
+		"eu_west_1", "eu-west", "euwest1", "eu-west-1a", "-eu-west-1", "eu--west-1", "",
+		"eu-west-1, eu-central-1", "eu-west-1 ", " eu-west-1", `"eu-west-1"`, "'eu-west-1'",
+		"EU-WEST-1", "eu-west-1-", "e-west-1", "*",
+	}
+	for _, name := range invalid {
+		assert.False(t, IsValidRegionName(name), "%q is invalid", name)
+	}
+}
+
+// TestIsValidRegionNameAcceptsTheSDKRegions guards against a new partition
+// whose region names have another shape. The SDK's partition data
+// (partitions.json) is in an internal package that cannot be imported; the
+// Route 53 enums are the exported region lists of the pinned SDK that span
+// every partition (commercial, China, GovCloud, ISO and the European
+// Sovereign Cloud).
+func TestIsValidRegionNameAcceptsTheSDKRegions(t *testing.T) {
+	var names []string
+	for _, r := range route53types.CloudWatchRegion("").Values() {
+		names = append(names, string(r))
+	}
+	for _, r := range route53types.VPCRegion("").Values() {
+		names = append(names, string(r))
+	}
+	for _, r := range route53types.ResourceRecordSetRegion("").Values() {
+		names = append(names, string(r))
+	}
+	assert.Contains(t, names, "eusc-de-east-1", "the lists span the newest partition")
+	for _, name := range names {
+		assert.True(t, IsValidRegionName(name), "%q is an AWS region", name)
+	}
 }
 
 func TestBaseRegion(t *testing.T) {

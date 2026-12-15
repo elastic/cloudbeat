@@ -43,15 +43,12 @@ type CrossRegionFactory[T any] interface {
 
 type (
 	// MultiRegionClientFactory builds one client per region.
-	// Regions, when non-empty, restricts the clients to those regions. It must already be normalised
-	// (lowercase, trimmed, no wildcard). When empty, every region the selector returns is used.
-	// When the selector fails, Regions is used as given; without Regions, the config's region is used.
-	// RegionsUnverified, when true and Regions is non-empty, means the account's enabled regions
-	// could not be looked up (see ResolvedRegions.Unverified): the selector is not called and one
-	// client is built for each of Regions as given. It has no effect when Regions is empty.
+	// Regions, when non-empty, is the list of regions to build clients for, as resolved for the
+	// account by RegionResolver (ResolvedRegions.Included): one client is built for each of them as
+	// given and the selector is not called. When empty, every region the selector returns is used,
+	// and when the selector fails, the config's region is used.
 	MultiRegionClientFactory[T any] struct {
-		Regions           []string
-		RegionsUnverified bool
+		Regions []string
 	}
 	multiRegionWrapper[T any] struct {
 		clients map[string]T
@@ -74,28 +71,18 @@ func (w *MultiRegionClientFactory[T]) NewMultiRegionClients(ctx context.Context,
 	return wrapper
 }
 
-// regions returns the regions to build clients for. Unverified configured
-// regions are used as given, because looking them up already failed.
+// regions returns the regions to build clients for: Regions when set, which
+// were already resolved for the account, otherwise the regions the selector
+// returns.
 func (w *MultiRegionClientFactory[T]) regions(ctx context.Context, selector RegionsSelector, cfg aws.Config, log *clog.Logger) []string {
-	if len(w.Regions) > 0 && w.RegionsUnverified {
+	if len(w.Regions) > 0 {
 		return w.Regions
 	}
 
 	regionList, err := selector.Regions(ctx, cfg)
-	if err != nil && len(w.Regions) > 0 {
-		// With a configured list, a failed lookup must not narrow the scan to
-		// the base region: the account is treated like the unverified case.
-		// The selector logs the lookup error.
-		log.Errorf("Configured regions %v selected after failure to retrieve aws regions", w.Regions)
-		return w.Regions
-	}
 	if err != nil {
 		log.Errorf("Region '%s' selected after failure to retrieve aws regions: %v", cfg.Region, err)
 		regionList = []string{cfg.Region}
-	}
-	regionList = IntersectRegions(regionList, w.Regions)
-	if len(w.Regions) > 0 && len(regionList) == 0 {
-		log.Warnf("None of the configured regions is available for this client, no clients are created. Configured regions: %v", w.Regions)
 	}
 	return regionList
 }

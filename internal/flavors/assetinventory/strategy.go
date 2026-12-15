@@ -51,9 +51,12 @@ type strategy struct {
 	cfg           *config.Config
 	statusHandler statushandler.StatusHandlerAPI
 
-	// regionResolver resolves the configured AWS regions. A nil value means
-	// awslib.NewRegionResolver().
+	// regionResolver resolves the configured AWS regions of the single
+	// account. A nil value means awslib.NewRegionResolver().
 	regionResolver *awslib.RegionResolver
+	// newRegionResolver makes the region resolver of one organization member
+	// account. A nil value means awslib.NewRegionResolver().
+	newRegionResolver func(account string) *awslib.RegionResolver
 	// newAWSFetchers builds the fetchers of one AWS account. A nil value means
 	// awsfetcher.New.
 	newAWSFetchers func(context.Context, *clog.Logger, *cloud.Identity, awssdk.Config, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) []inventory.AssetFetcher

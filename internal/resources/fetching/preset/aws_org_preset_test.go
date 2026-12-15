@@ -97,7 +97,7 @@ func subtest(t *testing.T, drain bool) { //revive:disable-line:flag-parameter
 	sh := statushandler.NewMockStatusHandlerAPI(t)
 
 	rootCh := make(chan fetching.ResourceInfo)
-	fetcherMap := newCisAwsOrganizationFetchers(ctx, testhelper.NewLogger(t), rootCh, accounts, nil, factory, sh, awslib.ResolvedRegions{})
+	fetcherMap := newCisAwsOrganizationFetchers(ctx, testhelper.NewLogger(t), rootCh, accounts, nil, factory, sh)
 	assert.Lenf(t, fetcherMap, nAccounts, "Correct amount of maps")
 
 	if drain {
@@ -167,7 +167,6 @@ func TestNewCisAwsOrganizationFetchers_LeakContextDone(t *testing.T) {
 			return registry.FetchersMap{"fetcher": registry.RegisteredFetcher{}}
 		}),
 		sh,
-		awslib.ResolvedRegions{},
 	)
 
 	cancel()
@@ -194,7 +193,6 @@ func TestNewCisAwsOrganizationFetchers_CloseChannel(t *testing.T) {
 			return registry.FetchersMap{"fetcher": registry.RegisteredFetcher{}}
 		}),
 		sh,
-		awslib.ResolvedRegions{},
 	)
 }
 
@@ -230,33 +228,32 @@ func TestNewCisAwsOrganizationFetchers_Cache(t *testing.T) {
 			return registry.FetchersMap{"fetcher": registry.RegisteredFetcher{}}
 		}),
 		sh,
-		awslib.ResolvedRegions{},
 	)
 	assert.Len(t, cache, 2)
 	assert.Len(t, m, 2)
 	assert.NotContains(t, cache, "3")
 }
 
-func TestNewCisAwsOrganizationFetchers_PassesRegions(t *testing.T) {
-	regions := awslib.ResolvedRegions{Included: []string{"eu-west-1", "us-east-1"}, Unverified: true}
+func TestNewCisAwsOrganizationFetchers_PassesEachAccountsRegions(t *testing.T) {
+	regions := map[string]awslib.ResolvedRegions{
+		"1": {Included: []string{"eu-west-1"}, Unverified: false},
+		"2": {Included: []string{"ap-east-1", "eu-west-1"}, Unverified: true},
+	}
 
 	newCisAwsOrganizationFetchers(
 		t.Context(),
 		testhelper.NewLogger(t),
 		make(chan fetching.ResourceInfo),
-		[]AwsAccount{{
-			Identity: cloud.Identity{
-				Account:      "1",
-				AccountAlias: "account",
-			},
-		}},
+		[]AwsAccount{
+			{Identity: cloud.Identity{Account: "1", AccountAlias: "account"}, Regions: regions["1"]},
+			{Identity: cloud.Identity{Account: "2", AccountAlias: "account2"}, Regions: regions["2"]},
+		},
 		nil,
-		mockFactory(t, 1, func(_ context.Context, _ *clog.Logger, _ aws.Config, _ chan fetching.ResourceInfo, _ *cloud.Identity, _ statushandler.StatusHandlerAPI, got awslib.ResolvedRegions) registry.FetchersMap {
-			assert.Equal(t, regions, got)
+		mockFactory(t, 2, func(_ context.Context, _ *clog.Logger, _ aws.Config, _ chan fetching.ResourceInfo, identity *cloud.Identity, _ statushandler.StatusHandlerAPI, got awslib.ResolvedRegions) registry.FetchersMap {
+			assert.Equal(t, regions[identity.Account], got, "account %s", identity.Account)
 			return registry.FetchersMap{"fetcher": registry.RegisteredFetcher{}}
 		}),
 		statushandler.NewMockStatusHandlerAPI(t),
-		regions,
 	)
 }
 

@@ -245,6 +245,10 @@ func (p Provider) getBucketRegion(ctx context.Context, bucketName *string) (stri
 	}
 
 	region := string(location.LocationConstraint)
+	// Buckets created in eu-west-1 (Ireland) with the legacy location constraint have the location EU.
+	if location.LocationConstraint == types.BucketLocationConstraintEu {
+		region = "eu-west-1"
+	}
 	// Region us-east-1 (us-gov-east-1 in the AWS GovCloud partition) has a LocationConstraint of null, so use the
 	// partition's default region, which is derived from the configuration.
 	if region == "" {

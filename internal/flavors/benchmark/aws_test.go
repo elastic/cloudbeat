@@ -267,8 +267,7 @@ func TestAWS_Initialize_RegionNotEnabledIsDegraded(t *testing.T) {
 		degraded = append(degraded, msg)
 	}).Return()
 
-	// The resolver is injected without SingleAccount; the single-account
-	// benchmark sets it, so a region not enabled for the account is unusable.
+	// A region not enabled for the account is unusable.
 	a := &AWS{
 		IdentityProvider: mockAwsIdentityProvider(nil),
 		StatusHandler:    sh,
@@ -283,7 +282,6 @@ func TestAWS_Initialize_RegionNotEnabledIsDegraded(t *testing.T) {
 	require.NoError(t, err)
 	defer reg.Stop()
 
-	assert.True(t, a.RegionResolver.SingleAccount)
 	reg.Update(t.Context())
 	assert.Empty(t, reg.Keys())
 	require.Len(t, degraded, 1)

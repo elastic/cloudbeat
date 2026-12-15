@@ -50,7 +50,7 @@ func GetStrategy(cfg *config.Config, log *clog.Logger, statusHandler statushandl
 				StatusHandler:     statusHandler,
 				AWSCredsValidator: awslib.CredentialsValidatorFunc(awslib.CredentialsValid),
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
-				RegionResolver:    nil,
+				newRegionResolver: nil,
 				newOrgFetchers:    nil,
 			}, nil
 		}

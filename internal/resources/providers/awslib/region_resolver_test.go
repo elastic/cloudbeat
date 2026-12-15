@@ -20,6 +20,7 @@ package awslib
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -266,10 +267,9 @@ func TestRegionResolver_CancelledContextIsNotMemoised(t *testing.T) {
 
 // requireNoUsableRegions resolves configured twice and checks that both calls
 // return the memoised ErrNoUsableRegions after one lookup per listed region.
-func requireNoUsableRegions(t *testing.T, singleAccount bool, fake *fakeRegionLookup, configured []string, listed []string) {
+func requireNoUsableRegions(t *testing.T, fake *fakeRegionLookup, configured []string, listed []string) {
 	t.Helper()
 	r := newTestRegionResolver(t, fake)
-	r.SingleAccount = singleAccount
 
 	got, err := r.Resolve(t.Context(), *awssdk.NewConfig(), configured, testhelper.NewLogger(t))
 	require.ErrorIs(t, err, ErrNoUsableRegions)
@@ -289,10 +289,9 @@ func requireNoUsableRegions(t *testing.T, singleAccount bool, fake *fakeRegionLo
 
 // requireUnverified resolves configured and checks that the list as typed is
 // returned unverified and memoised.
-func requireUnverified(t *testing.T, singleAccount bool, fake *fakeRegionLookup, configured []string, listed []string) {
+func requireUnverified(t *testing.T, fake *fakeRegionLookup, configured []string, listed []string) {
 	t.Helper()
 	r := newTestRegionResolver(t, fake)
-	r.SingleAccount = singleAccount
 
 	got, err := r.Resolve(t.Context(), *awssdk.NewConfig(), configured, testhelper.NewLogger(t))
 	require.NoError(t, err)
@@ -306,72 +305,46 @@ func requireUnverified(t *testing.T, singleAccount bool, fake *fakeRegionLookup,
 	assert.Equal(t, listed, fake.recorded(), "the outcome is memoised")
 }
 
-func everyRegionEndpointNotFound() *fakeRegionLookup {
-	return &fakeRegionLookup{errs: map[string]error{
+func TestRegionResolver_EveryRegionEndpointNotFound(t *testing.T) {
+	fake := &fakeRegionLookup{errs: map[string]error{
 		"xx-fake-1": endpointNotFoundError("xx-fake-1"),
 		"xx-fake-2": endpointNotFoundError("xx-fake-2"),
 	}}
+	requireNoUsableRegions(t, fake, []string{"xx-fake-2", "xx-fake-1"}, []string{"xx-fake-1", "xx-fake-2"})
 }
 
-func everyRegionNotEnabled() *fakeRegionLookup {
-	return &fakeRegionLookup{errs: map[string]error{
+// The regions are resolved for one account, so a region that is not enabled
+// for it (an opt-in region) is unusable.
+func TestRegionResolver_EveryRegionNotEnabled(t *testing.T) {
+	fake := &fakeRegionLookup{errs: map[string]error{
 		"af-south-1": apiError("AuthFailure"),
 		"me-south-1": apiError("AuthFailure"),
 	}}
+	requireNoUsableRegions(t, fake, []string{"af-south-1", "me-south-1"}, []string{"af-south-1", "me-south-1"})
 }
 
-func endpointNotFoundAndNotEnabled() *fakeRegionLookup {
-	return &fakeRegionLookup{errs: map[string]error{
+func TestRegionResolver_EndpointNotFoundAndNotEnabled(t *testing.T) {
+	fake := &fakeRegionLookup{errs: map[string]error{
 		"af-south-1": apiError("AuthFailure"),
 		"xx-fake-1":  endpointNotFoundError("xx-fake-1"),
 	}}
-}
-
-func TestRegionResolver_SingleAccount_EveryRegionEndpointNotFound(t *testing.T) {
-	requireNoUsableRegions(t, true, everyRegionEndpointNotFound(), []string{"xx-fake-2", "xx-fake-1"}, []string{"xx-fake-1", "xx-fake-2"})
-}
-
-func TestRegionResolver_SingleAccount_EveryRegionNotEnabled(t *testing.T) {
-	requireNoUsableRegions(t, true, everyRegionNotEnabled(), []string{"af-south-1", "me-south-1"}, []string{"af-south-1", "me-south-1"})
-}
-
-func TestRegionResolver_SingleAccount_EndpointNotFoundAndNotEnabled(t *testing.T) {
-	requireNoUsableRegions(t, true, endpointNotFoundAndNotEnabled(), []string{"xx-fake-1", "af-south-1"}, []string{"af-south-1", "xx-fake-1"})
-}
-
-// An organization treats a region that is not enabled in the lookup account as
-// unverified: opt-in regions are enabled per account, so other member accounts
-// may have it.
-func TestRegionResolver_Organization_EveryRegionEndpointNotFound(t *testing.T) {
-	requireNoUsableRegions(t, false, everyRegionEndpointNotFound(), []string{"xx-fake-2", "xx-fake-1"}, []string{"xx-fake-1", "xx-fake-2"})
-}
-
-func TestRegionResolver_Organization_EveryRegionNotEnabledIsUnverified(t *testing.T) {
-	requireUnverified(t, false, everyRegionNotEnabled(), []string{"af-south-1", "me-south-1"}, []string{"af-south-1", "me-south-1"})
-}
-
-func TestRegionResolver_Organization_EndpointNotFoundAndNotEnabledIsUnverified(t *testing.T) {
-	requireUnverified(t, false, endpointNotFoundAndNotEnabled(), []string{"xx-fake-1", "af-south-1"}, []string{"af-south-1", "xx-fake-1"})
+	requireNoUsableRegions(t, fake, []string{"xx-fake-1", "af-south-1"}, []string{"af-south-1", "xx-fake-1"})
 }
 
 func TestRegionResolver_DeniedAndEndpointNotFoundIsUnverified(t *testing.T) {
-	for _, singleAccount := range []bool{true, false} {
-		fake := &fakeRegionLookup{errs: map[string]error{
-			"eu-west-1": apiError("UnauthorizedOperation"),
-			"xx-fake-1": endpointNotFoundError("xx-fake-1"),
-		}}
-		requireUnverified(t, singleAccount, fake, []string{"xx-fake-1", "eu-west-1"}, []string{"eu-west-1", "xx-fake-1"})
-	}
+	fake := &fakeRegionLookup{errs: map[string]error{
+		"eu-west-1": apiError("UnauthorizedOperation"),
+		"xx-fake-1": endpointNotFoundError("xx-fake-1"),
+	}}
+	requireUnverified(t, fake, []string{"xx-fake-1", "eu-west-1"}, []string{"eu-west-1", "xx-fake-1"})
 }
 
 func TestRegionResolver_EveryRegionDeniedIsUnverified(t *testing.T) {
-	for _, singleAccount := range []bool{true, false} {
-		fake := &fakeRegionLookup{errs: map[string]error{
-			"eu-west-1": apiError("UnauthorizedOperation"),
-			"us-east-1": apiError("UnauthorizedOperation"),
-		}}
-		requireUnverified(t, singleAccount, fake, []string{"us-east-1", "eu-west-1"}, []string{"eu-west-1", "us-east-1"})
-	}
+	fake := &fakeRegionLookup{errs: map[string]error{
+		"eu-west-1": apiError("UnauthorizedOperation"),
+		"us-east-1": apiError("UnauthorizedOperation"),
+	}}
+	requireUnverified(t, fake, []string{"us-east-1", "eu-west-1"}, []string{"eu-west-1", "us-east-1"})
 }
 
 func TestRegionResolver_NotEnabledAndUnknownErrorIsUnverified(t *testing.T) {
@@ -379,7 +352,56 @@ func TestRegionResolver_NotEnabledAndUnknownErrorIsUnverified(t *testing.T) {
 		"af-south-1": apiError("AuthFailure"),
 		"eu-west-1":  describeRegionsError(errors.New("i/o timeout")),
 	}}
-	requireUnverified(t, true, fake, []string{"af-south-1", "eu-west-1"}, []string{"af-south-1", "eu-west-1"})
+	requireUnverified(t, fake, []string{"af-south-1", "eu-west-1"}, []string{"af-south-1", "eu-west-1"})
+}
+
+func TestRegionResolver_EveryNameInvalid(t *testing.T) {
+	fake := &fakeRegionLookup{enabled: []string{"eu-west-1"}}
+	r := newTestRegionResolver(t, fake)
+	configured := []string{"eu_west_1", "EU-WEST", "eu-west-1a"}
+
+	got, err := r.Resolve(t.Context(), *awssdk.NewConfig(), configured, testhelper.NewLogger(t))
+	require.ErrorIs(t, err, ErrNoUsableRegions)
+	for _, name := range []string{"eu_west_1", "eu-west", "eu-west-1a"} {
+		assert.Contains(t, err.Error(), name)
+	}
+	assert.Contains(t, err.Error(), "invalid name")
+	assert.Empty(t, got.Included)
+	assert.False(t, got.Unverified)
+	assert.Empty(t, fake.recorded(), "no lookup for invalid names")
+
+	again, againErr := r.Resolve(t.Context(), *awssdk.NewConfig(), configured, testhelper.NewLogger(t))
+	require.ErrorIs(t, againErr, ErrNoUsableRegions)
+	assert.Equal(t, err.Error(), againErr.Error())
+	assert.Empty(t, again.Included)
+	assert.Empty(t, fake.recorded(), "the error outcome is memoised")
+}
+
+func TestRegionResolver_InvalidNamesAreDropped(t *testing.T) {
+	fake := &fakeRegionLookup{enabled: []string{"eu-west-1", "us-east-1"}}
+	r := newTestRegionResolver(t, fake)
+
+	got, err := r.Resolve(t.Context(), *awssdk.NewConfig(), []string{"eu_west_1", "us-east-1", "eu-west"}, testhelper.NewLogger(t))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"us-east-1"}, got.Included)
+	assert.False(t, got.Unverified)
+	assert.Equal(t, []string{"us-east-1"}, fake.recorded(), "only valid names are used as the client region")
+}
+
+func TestRegionResolver_InvalidNamesAreDroppedFromAnUnverifiedList(t *testing.T) {
+	fake := &fakeRegionLookup{errs: map[string]error{"eu-west-1": apiError("UnauthorizedOperation")}}
+	requireUnverified(t, fake, []string{"eu-west-1", "eu_west_1"}, []string{"eu-west-1"})
+}
+
+func TestRegionResolver_InvalidNameAndEndpointNotFound(t *testing.T) {
+	fake := &fakeRegionLookup{errs: map[string]error{"xx-fake-1": endpointNotFoundError("xx-fake-1")}}
+	r := newTestRegionResolver(t, fake)
+
+	_, err := r.Resolve(t.Context(), *awssdk.NewConfig(), []string{"eu_west_1", "xx-fake-1"}, testhelper.NewLogger(t))
+	require.ErrorIs(t, err, ErrNoUsableRegions)
+	assert.Contains(t, err.Error(), "eu_west_1: invalid name")
+	assert.Contains(t, err.Error(), "xx-fake-1: endpoint not found")
+	assert.Equal(t, []string{"xx-fake-1"}, fake.recorded())
 }
 
 func TestClassifyRegionLookupError(t *testing.T) {
@@ -411,4 +433,29 @@ func TestClassifyRegionLookupError(t *testing.T) {
 			assert.Equal(t, tt.want, classifyRegionLookupError(tt.err))
 		})
 	}
+}
+
+func TestNoUsableAccountsError(t *testing.T) {
+	failures := make([]string, 0, 50)
+	for i := range 50 {
+		failures = append(failures, fmt.Sprintf("account %03d: %v: configured [ap-east-1 me-south-1] (ap-east-1: region not enabled, me-south-1: region not enabled)", i, ErrNoUsableRegions))
+	}
+
+	err := NoUsableAccountsError([]string{"me-south-1", " AP-EAST-1"}, failures)
+	require.Error(t, err)
+	msg := err.Error()
+	assert.Contains(t, msg, "[ap-east-1 me-south-1]")
+	assert.Contains(t, msg, "account 000")
+	assert.Contains(t, msg, "account 002")
+	assert.NotContains(t, msg, "account 003")
+	assert.Contains(t, msg, "and 47 more accounts")
+	assert.Less(t, len(msg), 1024)
+}
+
+func TestNoUsableAccountsError_FewAccounts(t *testing.T) {
+	err := NoUsableAccountsError([]string{"xx-fake-1"}, []string{"account 1: reason one", "account 2: reason two"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "[xx-fake-1]")
+	assert.Contains(t, err.Error(), "account 1: reason one; account 2: reason two")
+	assert.NotContains(t, err.Error(), "more accounts")
 }

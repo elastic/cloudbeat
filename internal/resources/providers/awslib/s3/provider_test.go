@@ -616,3 +616,76 @@ func (s *ProviderTestSuite) TestProvider_DescribeBuckets_RegionsWithoutClient() 
 		})
 	}
 }
+
+// GetBucketLocation answers "EU" for a legacy bucket in eu-west-1 (Ireland).
+func (s *ProviderTestSuite) TestProvider_DescribeBuckets_LegacyEULocation() {
+	legacyBucket := "legacy-eu-bucket"
+
+	tests := []struct {
+		name     string
+		regions  []string
+		expected []string
+	}{
+		{
+			name:     "Should report a bucket with the EU location in eu-west-1 through the eu-west-1 client",
+			regions:  []string{awslib.DefaultRegion, "eu-west-1"},
+			expected: []string{"eu-west-1"},
+		},
+		{
+			name:     "Should skip a bucket with the EU location when eu-west-1 has no client",
+			regions:  []string{awslib.DefaultRegion, "eu-central-1"},
+			expected: nil,
+		},
+	}
+
+	for _, test := range tests {
+		s.Run(test.name, func() {
+			defaultClient := &MockClient{}
+			defaultClient.On("ListBuckets", mock.Anything, mock.Anything).
+				Return(&s3Client.ListBucketsOutput{Buckets: []types.Bucket{{Name: aws.String(legacyBucket)}}}, nil).Once()
+			defaultClient.On("GetBucketLocation", mock.Anything, &s3Client.GetBucketLocationInput{Bucket: aws.String(legacyBucket)}).
+				Return(&s3Client.GetBucketLocationOutput{LocationConstraint: types.BucketLocationConstraintEu}, nil).Once()
+
+			// Each other region has its own mock. Only the eu-west-1 one expects the per-bucket calls; a call on any
+			// other client has no expectation registered, so the mock fails the test.
+			clients := map[string]Client{awslib.DefaultRegion: defaultClient}
+			regionClients := map[string]*MockClient{}
+			for _, region := range test.regions[1:] {
+				c := &MockClient{}
+				regionClients[region] = c
+				clients[region] = c
+			}
+			if euClient, ok := regionClients["eu-west-1"]; ok {
+				euClient.On("GetBucketEncryption", mock.Anything, &s3Client.GetBucketEncryptionInput{Bucket: aws.String(legacyBucket)}).Return(nil, errors.New("bla")).Once()
+				euClient.On("GetBucketPolicy", mock.Anything, &s3Client.GetBucketPolicyInput{Bucket: aws.String(legacyBucket)}).Return(nil, errors.New("bla")).Once()
+				euClient.On("GetBucketVersioning", mock.Anything, &s3Client.GetBucketVersioningInput{Bucket: aws.String(legacyBucket)}).Return(nil, errors.New("bla")).Once()
+				euClient.On("GetPublicAccessBlock", mock.Anything, &s3Client.GetPublicAccessBlockInput{Bucket: aws.String(legacyBucket)}).Return(nil, errors.New("bla")).Once()
+			}
+
+			controlClient := &MockControlClient{}
+			controlClient.On("GetPublicAccessBlock", mock.Anything, mock.Anything).Return(nil, errors.New("bla")).Maybe()
+
+			p := Provider{
+				log:           testhelper.NewLogger(s.T()),
+				clients:       clients,
+				controlClient: controlClient,
+				accountId:     "asd",
+				defaultRegion: awslib.DefaultRegion,
+			}
+
+			results, err := p.DescribeBuckets(s.T().Context())
+			s.Require().NoError(err)
+
+			var regions []string
+			for _, r := range results {
+				s.Equal(legacyBucket, r.GetResourceName())
+				regions = append(regions, r.GetRegion())
+			}
+			s.Equal(test.expected, regions)
+			defaultClient.AssertExpectations(s.T())
+			for _, c := range regionClients {
+				c.AssertExpectations(s.T())
+			}
+		})
+	}
+}

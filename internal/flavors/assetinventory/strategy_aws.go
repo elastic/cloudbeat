@@ -25,6 +25,7 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"go.uber.org/zap"
 
 	"github.com/elastic/cloudbeat/internal/config"
 	"github.com/elastic/cloudbeat/internal/dataprovider/providers/cloud"
@@ -87,7 +88,10 @@ func (s *strategy) initAwsFetchers(ctx context.Context, statusHandler statushand
 }
 
 func (s *strategy) initSingleAccountFetchers(ctx context.Context, session *awsSession, statusHandler statushandler.StatusHandlerAPI) []inventory.AssetFetcher {
-	resolved, err := s.resolveRegions(ctx, session.config, true)
+	if s.regionResolver == nil {
+		s.regionResolver = awslib.NewRegionResolver()
+	}
+	resolved, err := s.resolveRegions(ctx, s.regionResolver, session.config, s.logger)
 	if err != nil {
 		return s.noUsableRegionsFetchers(err, statusHandler)
 	}
@@ -110,7 +114,15 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 	if err != nil {
 		return nil, err
 	}
-	var fetchers []inventory.AssetFetcher
+	newRegionResolver := s.newRegionResolver
+	if newRegionResolver == nil {
+		newRegionResolver = func(string) *awslib.RegionResolver { return awslib.NewRegionResolver() }
+	}
+	var (
+		fetchers []inventory.AssetFetcher
+		resolved int
+		failures []string
+	)
 	stsClient := sts.NewFromConfig(rootRoleConfig)
 	for _, identity := range accountIdentities {
 		assumedRoleConfig := assumeRole(
@@ -123,32 +135,31 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 			s.logger.Infof("Skipping identity on purpose %+v", identity)
 			continue
 		}
-		// The root role may not be allowed to call DescribeRegions, so the
-		// regions are resolved with the first member account in use. The
-		// resolver remembers the outcome, so this looks them up once.
-		resolved, err := s.resolveRegions(ctx, assumedRoleConfig, false)
+		// Opt-in regions are enabled per account, so each account's regions
+		// are resolved with its own config.
+		resolved++
+		accountLog := s.logger.WithOptions(zap.Fields(zap.String("cloud.account.id", identity.Account)))
+		regions, err := s.resolveRegions(ctx, newRegionResolver(identity.Account), assumedRoleConfig, accountLog)
 		if err != nil {
-			return s.noUsableRegionsFetchers(err, statusHandler), nil
+			accountLog.Warnf("AWS account %s is not scanned: %v", identity.Account, err)
+			failures = append(failures, fmt.Sprintf("account %s: %v", identity.Account, err))
+			continue
 		}
-		assumedRoleConfig.Region = awslib.BaseRegion(assumedRoleConfig.Region, resolved.Included)
-		accountFetchers := s.awsFetchersFactory()(ctx, s.logger, &identity, assumedRoleConfig, statusHandler, resolved)
+		assumedRoleConfig.Region = awslib.BaseRegion(assumedRoleConfig.Region, regions.Included)
+		accountFetchers := s.awsFetchersFactory()(ctx, s.logger, &identity, assumedRoleConfig, statusHandler, regions)
 		fetchers = append(fetchers, accountFetchers...)
 	}
 
+	if resolved > 0 && len(failures) == resolved {
+		return s.noUsableRegionsFetchers(awslib.NoUsableAccountsError(s.cfg.CloudConfig.Aws.Regions, failures), statusHandler), nil
+	}
 	return fetchers, nil
 }
 
-// resolveRegions resolves the configured regions with cfg. Only the first call
-// looks them up; later calls return the first call's outcome. singleAccount is
-// true on the single-account path and false on the organization path, where
-// opt-in regions are enabled per account and a region not enabled in the
-// lookup account must not be taken as unusable.
-func (s *strategy) resolveRegions(ctx context.Context, cfg awssdk.Config, singleAccount bool) (awslib.ResolvedRegions, error) {
-	if s.regionResolver == nil {
-		s.regionResolver = awslib.NewRegionResolver()
-	}
-	s.regionResolver.SingleAccount = singleAccount
-	resolved, err := s.regionResolver.Resolve(ctx, cfg, s.cfg.CloudConfig.Aws.Regions, s.logger)
+// resolveRegions resolves the configured regions of one account with resolver
+// and cfg. resolver remembers the outcome.
+func (s *strategy) resolveRegions(ctx context.Context, resolver *awslib.RegionResolver, cfg awssdk.Config, log *clog.Logger) (awslib.ResolvedRegions, error) {
+	resolved, err := resolver.Resolve(ctx, cfg, s.cfg.CloudConfig.Aws.Regions, log)
 	if err != nil && !errors.Is(err, awslib.ErrNoUsableRegions) {
 		err = fmt.Errorf("failed to resolve AWS regions %v: %w", s.cfg.CloudConfig.Aws.Regions, err)
 	}

@@ -34,6 +34,9 @@ import (
 type AwsAccount struct {
 	cloud.Identity
 	aws.Config
+	// Regions are the regions to scan in this account, as resolved for it.
+	// The zero value means all regions.
+	Regions awslib.ResolvedRegions
 }
 
 type wrapResource struct {
@@ -62,8 +65,10 @@ func (w *wrapResource) GetElasticCommonData() (map[string]any, error) {
 	return w.wrapped.GetElasticCommonData()
 }
 
-func NewCisAwsOrganizationFetchers(ctx context.Context, log *clog.Logger, rootCh chan fetching.ResourceInfo, accounts []AwsAccount, cache map[string]registry.FetchersMap, statusHandler statushandler.StatusHandlerAPI, regions awslib.ResolvedRegions) map[string]registry.FetchersMap {
-	return newCisAwsOrganizationFetchers(ctx, log, rootCh, accounts, cache, NewCisAwsFetchers, statusHandler, regions)
+// NewCisAwsOrganizationFetchers builds the fetchers of each account that has
+// none in cache yet, each with the account's own Regions.
+func NewCisAwsOrganizationFetchers(ctx context.Context, log *clog.Logger, rootCh chan fetching.ResourceInfo, accounts []AwsAccount, cache map[string]registry.FetchersMap, statusHandler statushandler.StatusHandlerAPI) map[string]registry.FetchersMap {
+	return newCisAwsOrganizationFetchers(ctx, log, rootCh, accounts, cache, NewCisAwsFetchers, statusHandler)
 }
 
 // awsFactory is the same function type as NewCisAwsFetchers, and it's used to mock the function in tests
@@ -77,7 +82,6 @@ func newCisAwsOrganizationFetchers(
 	cache map[string]registry.FetchersMap,
 	factory awsFactory,
 	statusHandler statushandler.StatusHandlerAPI,
-	regions awslib.ResolvedRegions,
 ) map[string]registry.FetchersMap {
 	seen := make(map[string]bool)
 	for key := range cache {
@@ -127,7 +131,7 @@ func newCisAwsOrganizationFetchers(
 			ch,
 			&account.Identity,
 			statusHandler,
-			regions,
+			account.Regions,
 		)
 		m[account.Account] = f
 		if cache != nil {

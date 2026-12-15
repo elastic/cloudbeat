@@ -26,7 +26,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,7 +134,7 @@ func TestAWSOrg_Initialize(t *testing.T) {
 				StatusHandler:     statushandler.NewMockStatusHandlerAPI(t),
 				AWSCredsValidator: awslib.CredentialsValidatorNOOP,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
-				RegionResolver:    nil,
+				newRegionResolver: nil,
 				newOrgFetchers:    nil,
 			}, &tt.cfg, tt.wantErr, tt.want)
 		})
@@ -192,7 +191,7 @@ func Test_getAwsAccounts(t *testing.T) {
 				StatusHandler:     statushandler.NewMockStatusHandlerAPI(t),
 				AWSCredsValidator: awslib.CredentialsValidatorNOOP,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
-				RegionResolver:    nil,
+				newRegionResolver: nil,
 				newOrgFetchers:    nil,
 			}
 			log := testhelper.NewLogger(t)
@@ -262,7 +261,7 @@ func Test_getAwsAccounts_Partition(t *testing.T) {
 				StatusHandler:     statushandler.NewMockStatusHandlerAPI(t),
 				AWSCredsValidator: awslib.CredentialsValidatorNOOP,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
-				RegionResolver:    nil,
+				newRegionResolver: nil,
 				newOrgFetchers:    nil,
 			}
 			rootIdentity := cloud.Identity{Account: "123"}
@@ -319,7 +318,7 @@ func Test_cloudbeatRootRoleARN(t *testing.T) {
 				StatusHandler:     nil,
 				AWSCredsValidator: nil,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
-				RegionResolver:    nil,
+				newRegionResolver: nil,
 				newOrgFetchers:    nil,
 			}
 			got := a.cloudbeatRootRoleARN(sts.GetCallerIdentityOutput{
@@ -440,7 +439,7 @@ func Test_pickManagementAccountRole(t *testing.T) {
 				StatusHandler:     statushandler.NewMockStatusHandlerAPI(t),
 				AWSCredsValidator: awslib.CredentialsValidatorNOOP,
 				RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
-				RegionResolver:    nil,
+				newRegionResolver: nil,
 				newOrgFetchers:    nil,
 			}
 
@@ -617,22 +616,32 @@ func mockIdentityProviderAlreadyCloudbeatRoot() awslib.IdentityProviderGetter {
 
 // orgFetchersCall records one call of the organization fetcher factory.
 type orgFetchersCall struct {
-	accounts []preset.AwsAccount
-	regions  awslib.ResolvedRegions
+	accounts map[string]preset.AwsAccount
 }
 
 type orgRegionsTest struct {
-	org     *AWSOrg
-	calls   []orgFetchersCall
-	lookups atomic.Int32
+	org   *AWSOrg
+	calls []orgFetchersCall
+
+	mu sync.Mutex
+	// resolvers counts the resolvers made per account.
+	resolvers map[string]int
+	// lookups records, per account, the credentials of each lookup.
+	lookups map[string][]aws.CredentialsProvider
 }
 
-// newOrgRegionsTest returns an AWSOrg with two member accounts whose configs
-// start in us-east-1, a resolver whose lookup returns enabled, and a fetcher
-// factory that records its arguments.
-func newOrgRegionsTest(t *testing.T, statusHandler statushandler.StatusHandlerAPI, enabled ...string) *orgRegionsTest {
+// newOrgRegionsTest returns an AWSOrg with the member accounts "123" and "456"
+// whose configs start in us-east-1, a resolver per account whose lookup is
+// lookups[account], and a fetcher factory that records the accounts it gets.
+func newOrgRegionsTest(t *testing.T, statusHandler statushandler.StatusHandlerAPI, lookups map[string]func(context.Context, aws.Config) ([]string, error)) *orgRegionsTest {
 	t.Helper()
-	ot := &orgRegionsTest{org: nil, calls: nil, lookups: atomic.Int32{}}
+	ot := &orgRegionsTest{
+		org:       nil,
+		calls:     nil,
+		mu:        sync.Mutex{},
+		resolvers: map[string]int{},
+		lookups:   map[string][]aws.CredentialsProvider{},
+	}
 	ot.org = &AWSOrg{
 		IAMProvider:       getMockIAMRoleGetter(nil),
 		IdentityProvider:  mockAwsIdentityProviderWithCallerIdentityCall(nil),
@@ -640,16 +649,37 @@ func newOrgRegionsTest(t *testing.T, statusHandler statushandler.StatusHandlerAP
 		StatusHandler:     statusHandler,
 		AWSCredsValidator: awslib.CredentialsValidatorNOOP,
 		RoleNamesProvider: awslib.BenchmarkOrgIAMRoleNamesProvider{},
-		RegionResolver: awslib.NewRegionResolverWithLookup(func(context.Context, aws.Config) ([]string, error) {
-			ot.lookups.Add(1)
-			return enabled, nil
-		}),
-		newOrgFetchers: func(_ context.Context, _ *clog.Logger, _ chan fetching.ResourceInfo, accounts []preset.AwsAccount, _ map[string]registry.FetchersMap, _ statushandler.StatusHandlerAPI, regions awslib.ResolvedRegions) map[string]registry.FetchersMap {
-			ot.calls = append(ot.calls, orgFetchersCall{accounts: accounts, regions: regions})
+		newRegionResolver: func(account string) *awslib.RegionResolver {
+			ot.mu.Lock()
+			defer ot.mu.Unlock()
+			ot.resolvers[account]++
+			lookup, ok := lookups[account]
+			if !ok {
+				t.Errorf("no lookup for account %s", account)
+				lookup = fakeRegionLookup()
+			}
+			return awslib.NewRegionResolverWithLookup(func(ctx context.Context, cfg aws.Config) ([]string, error) {
+				ot.mu.Lock()
+				ot.lookups[account] = append(ot.lookups[account], cfg.Credentials)
+				ot.mu.Unlock()
+				return lookup(ctx, cfg)
+			})
+		},
+		newOrgFetchers: func(_ context.Context, _ *clog.Logger, _ chan fetching.ResourceInfo, accounts []preset.AwsAccount, _ map[string]registry.FetchersMap, _ statushandler.StatusHandlerAPI) map[string]registry.FetchersMap {
+			call := orgFetchersCall{accounts: map[string]preset.AwsAccount{}}
+			for _, account := range accounts {
+				call.accounts[account.Identity.Account] = account
+			}
+			ot.calls = append(ot.calls, call)
 			return map[string]registry.FetchersMap{}
 		},
 	}
 	return ot
+}
+
+// sameLookups returns a lookup per test account, each lookup.
+func sameLookups(lookup func(context.Context, aws.Config) ([]string, error)) map[string]func(context.Context, aws.Config) ([]string, error) {
+	return map[string]func(context.Context, aws.Config) ([]string, error){"123": lookup, "456": lookup}
 }
 
 // run initializes the benchmark and runs the account loop for the given
@@ -667,40 +697,105 @@ func (ot *orgRegionsTest) run(t *testing.T, regions []string, cycles int) {
 	}
 }
 
-func TestAWSOrg_Initialize_AppliesConfiguredRegions(t *testing.T) {
-	t.Setenv("AWS_REGION", "us-east-1")
-
-	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t), "eu-west-1", "us-east-1")
-	ot.run(t, []string{"eu-west-1"}, 2)
-
-	require.Len(t, ot.calls, 2)
-	for _, call := range ot.calls {
-		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false}, call.regions)
-		require.Len(t, call.accounts, 2)
-		for _, account := range call.accounts {
-			assert.Equal(t, "eu-west-1", account.Config.Region, "account %s", account.Identity.Account)
-		}
+// requireLookedUpWithOwnConfig checks that each account's regions were looked
+// up wantLookups times, only with the account's own config.
+func (ot *orgRegionsTest) requireLookedUpWithOwnConfig(t *testing.T, account preset.AwsAccount, wantLookups int) {
+	t.Helper()
+	ot.mu.Lock()
+	defer ot.mu.Unlock()
+	id := account.Identity.Account
+	assert.Equal(t, 1, ot.resolvers[id], "one resolver for account %s", id)
+	require.Len(t, ot.lookups[id], wantLookups, "lookups of account %s", id)
+	for _, credentials := range ot.lookups[id] {
+		assert.Same(t, account.Config.Credentials, credentials, "account %s is looked up with its own config", id)
 	}
-	assert.Equal(t, int32(1), ot.lookups.Load(), "the enabled regions are looked up once in total")
 }
 
-func TestAWSOrg_Initialize_DeniedLookupIsUnverified(t *testing.T) {
+func TestAWSOrg_Initialize_ResolvesRegionsPerAccount(t *testing.T) {
 	t.Setenv("AWS_REGION", "us-east-1")
 
 	// No degraded status is expected: the mock fails the test on any call.
-	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t))
-	ot.org.RegionResolver = awslib.NewRegionResolverWithLookup(func(ctx context.Context, cfg aws.Config) ([]string, error) {
-		ot.lookups.Add(1)
-		return regionLookupDenied(ctx, cfg)
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t), map[string]func(context.Context, aws.Config) ([]string, error){
+		"123": fakeRegionLookup("eu-west-1", "us-east-1"),
+		"456": fakeRegionLookup("ap-east-1", "eu-west-1", "us-east-1"),
 	})
-	ot.run(t, []string{"eu-west-1"}, 2)
+	ot.run(t, []string{"eu-west-1", "ap-east-1"}, 3)
+
+	require.Len(t, ot.calls, 3)
+	for _, call := range ot.calls {
+		require.Len(t, call.accounts, 2)
+		a, b := call.accounts["123"], call.accounts["456"]
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false}, a.Regions)
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"ap-east-1", "eu-west-1"}, Unverified: false}, b.Regions)
+		assert.Contains(t, a.Regions.Included, a.Config.Region, "the base region of account 123 is one of its regions")
+		assert.Contains(t, b.Regions.Included, b.Config.Region, "the base region of account 456 is one of its regions")
+	}
+	ot.requireLookedUpWithOwnConfig(t, ot.calls[0].accounts["123"], 1)
+	ot.requireLookedUpWithOwnConfig(t, ot.calls[0].accounts["456"], 1)
+}
+
+func TestAWSOrg_Initialize_OneAccountWithoutUsableRegions(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	// No degraded status is expected: an opt-in region enabled in part of the
+	// organization only is a legitimate setup. The mock fails the test on any call.
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t), map[string]func(context.Context, aws.Config) ([]string, error){
+		"123": regionNotEnabledLookup,
+		"456": fakeRegionLookup("ap-east-1", "me-south-1", "us-east-1"),
+	})
+	ot.run(t, []string{"me-south-1", "ap-east-1"}, 2)
 
 	require.Len(t, ot.calls, 2)
 	for _, call := range ot.calls {
-		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: true}, call.regions)
-		require.Len(t, call.accounts, 2)
+		require.Len(t, call.accounts, 1, "no fetchers for the account without usable regions")
+		b := call.accounts["456"]
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"ap-east-1", "me-south-1"}, Unverified: false}, b.Regions)
 	}
-	assert.Equal(t, int32(1), ot.lookups.Load(), "the denied lookup is remembered")
+	ot.mu.Lock()
+	assert.Len(t, ot.lookups["123"], 2, "one lookup per listed region, remembered")
+	ot.mu.Unlock()
+	ot.requireLookedUpWithOwnConfig(t, ot.calls[0].accounts["456"], 1)
+}
+
+func TestAWSOrg_Initialize_NoAccountWithUsableRegionsIsDegraded(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	statusHandler := statushandler.NewMockStatusHandlerAPI(t)
+	statusHandler.EXPECT().
+		Degraded(mock.MatchedBy(func(message string) bool {
+			return strings.Contains(message, "me-south-1") && strings.Contains(message, "ap-east-1")
+		})).
+		Return().
+		Times(2)
+
+	ot := newOrgRegionsTest(t, statusHandler, sameLookups(regionNotEnabledLookup))
+	ot.run(t, []string{"me-south-1", "ap-east-1"}, 2)
+
+	assert.Empty(t, ot.calls, "fetchers must not be built when no account can use a configured region")
+	ot.mu.Lock()
+	defer ot.mu.Unlock()
+	assert.Len(t, ot.lookups["123"], 2, "one lookup per listed region, remembered")
+	assert.Len(t, ot.lookups["456"], 2, "one lookup per listed region, remembered")
+}
+
+func TestAWSOrg_Initialize_DeniedLookupInOneAccountIsUnverified(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	// No degraded status is expected: the mock fails the test on any call.
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t), map[string]func(context.Context, aws.Config) ([]string, error){
+		"123": regionLookupDenied,
+		"456": fakeRegionLookup("eu-west-1", "us-east-1"),
+	})
+	ot.run(t, []string{"eu-west-1", "ap-east-1"}, 2)
+
+	require.Len(t, ot.calls, 2)
+	for _, call := range ot.calls {
+		require.Len(t, call.accounts, 2)
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"ap-east-1", "eu-west-1"}, Unverified: true}, call.accounts["123"].Regions, "the list as typed")
+		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false}, call.accounts["456"].Regions)
+	}
+	ot.requireLookedUpWithOwnConfig(t, ot.calls[0].accounts["123"], 2)
+	ot.requireLookedUpWithOwnConfig(t, ot.calls[0].accounts["456"], 1)
 }
 
 func TestAWSOrg_Initialize_NoUsableRegionsIsDegraded(t *testing.T) {
@@ -712,7 +807,7 @@ func TestAWSOrg_Initialize_NoUsableRegionsIsDegraded(t *testing.T) {
 		Return().
 		Times(2)
 
-	ot := newOrgRegionsTest(t, statusHandler, "eu-west-1")
+	ot := newOrgRegionsTest(t, statusHandler, sameLookups(fakeRegionLookup("eu-west-1")))
 	ot.run(t, []string{"xx-fake-1"}, 2)
 
 	assert.Empty(t, ot.calls, "fetchers must not be built when no configured region is usable")
@@ -721,71 +816,24 @@ func TestAWSOrg_Initialize_NoUsableRegionsIsDegraded(t *testing.T) {
 func TestAWSOrg_Initialize_NoConfiguredRegions(t *testing.T) {
 	t.Setenv("AWS_REGION", "us-east-1")
 
-	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t), "eu-west-1", "us-east-1")
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t), sameLookups(fakeRegionLookup("eu-west-1", "us-east-1")))
 	ot.run(t, nil, 1)
 
 	require.Len(t, ot.calls, 1)
-	assert.Equal(t, awslib.ResolvedRegions{}, ot.calls[0].regions)
 	require.Len(t, ot.calls[0].accounts, 2)
 	for _, account := range ot.calls[0].accounts {
+		assert.Equal(t, awslib.ResolvedRegions{}, account.Regions)
 		assert.Equal(t, "us-east-1", account.Config.Region, "account %s", account.Identity.Account)
 	}
-	assert.Equal(t, int32(0), ot.lookups.Load())
-}
-
-func TestAWSOrg_regionLookupAccount(t *testing.T) {
-	const management = "111"
-	account := func(id string) preset.AwsAccount {
-		// AppID tells the configs apart in the assertion.
-		return preset.AwsAccount{
-			Identity: cloud.Identity{Account: id},
-			Config:   aws.Config{Region: "us-east-1", AppID: "config-of-" + id},
-		}
-	}
-
-	tests := []struct {
-		name     string
-		accounts []preset.AwsAccount
-		want     string
-	}{
-		{
-			name:     "management account first",
-			accounts: []preset.AwsAccount{account(management), account("222"), account("333")},
-			want:     "222",
-		},
-		{
-			name:     "management account last",
-			accounts: []preset.AwsAccount{account("222"), account("333"), account(management)},
-			want:     "222",
-		},
-		{
-			name:     "only the management account",
-			accounts: []preset.AwsAccount{account(management)},
-			want:     management,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := regionLookupAccount(tt.accounts, management)
-			assert.Equal(t, tt.want, got.Identity.Account)
-
-			// The resolver looks up the enabled regions with the chosen account's config.
-			var lookedUpWith []string
-			resolver := awslib.NewRegionResolverWithLookup(func(_ context.Context, cfg aws.Config) ([]string, error) {
-				lookedUpWith = append(lookedUpWith, cfg.AppID)
-				return []string{"eu-west-1"}, nil
-			})
-			_, err := resolver.Resolve(t.Context(), got.Config, []string{"eu-west-1"}, testhelper.NewLogger(t))
-			require.NoError(t, err)
-			assert.Equal(t, []string{"config-of-" + tt.want}, lookedUpWith)
-		})
-	}
+	ot.mu.Lock()
+	defer ot.mu.Unlock()
+	assert.Empty(t, ot.lookups)
 }
 
 func TestAWSOrg_Initialize_NoUsableRegionsWithoutStatusHandler(t *testing.T) {
 	t.Setenv("AWS_REGION", "us-east-1")
 
-	ot := newOrgRegionsTest(t, nil, "eu-west-1")
+	ot := newOrgRegionsTest(t, nil, sameLookups(fakeRegionLookup("eu-west-1")))
 	ot.run(t, []string{"xx-fake-1"}, 1)
 
 	assert.Empty(t, ot.calls, "fetchers must not be built when no configured region is usable")
@@ -818,7 +866,9 @@ func fakeIAMGetRole(t *testing.T) *httptest.Server {
 	return server
 }
 
-func TestAWSOrg_Initialize_LooksUpRegionsWithMemberAccount(t *testing.T) {
+// The management account is scanned with the cloudbeat-root config and a member
+// account with its own assumed role: each is looked up with its own config.
+func TestAWSOrg_Initialize_LooksUpRegionsWithEachAccountsConfig(t *testing.T) {
 	t.Setenv("AWS_REGION", "us-east-1")
 	// The management account's config is the cloudbeat-root config, built from
 	// these credentials; its role is read from the fake IAM endpoint.
@@ -830,18 +880,14 @@ func TestAWSOrg_Initialize_LooksUpRegionsWithMemberAccount(t *testing.T) {
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", t.TempDir()+"/credentials")
 	t.Setenv("AWS_ENDPOINT_URL_IAM", fakeIAMGetRole(t).URL)
 
-	var lookedUpWith []aws.CredentialsProvider
-	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t))
+	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t), map[string]func(context.Context, aws.Config) ([]string, error){
+		"test-account": fakeRegionLookup("eu-west-1", "us-east-1"),
+		"456":          fakeRegionLookup("eu-west-1", "us-east-1"),
+	})
 	ot.org.IdentityProvider = mockIdentityProviderAlreadyCloudbeatRoot()
-	// The management account comes first, so the first account is not the
-	// member account the regions must be looked up with.
 	ot.org.AccountProvider = mockAccountProviderWithIdentities([]cloud.Identity{
 		{Account: "test-account", AccountAlias: "management"},
 		{Account: "456", AccountAlias: "member"},
-	})
-	ot.org.RegionResolver = awslib.NewRegionResolverWithLookup(func(_ context.Context, cfg aws.Config) ([]string, error) {
-		lookedUpWith = append(lookedUpWith, cfg.Credentials)
-		return []string{"eu-west-1", "us-east-1"}, nil
 	})
 
 	cfg := regionsTestConfig([]string{"eu-west-1"})
@@ -853,38 +899,45 @@ func TestAWSOrg_Initialize_LooksUpRegionsWithMemberAccount(t *testing.T) {
 	reg.Update(t.Context())
 
 	require.Len(t, ot.calls, 1)
-	credentials := map[string]aws.CredentialsProvider{}
-	for _, account := range ot.calls[0].accounts {
-		credentials[account.Identity.Account] = account.Config.Credentials
-	}
-	require.Len(t, credentials, 2, "both accounts are scanned")
-	require.NotSame(t, credentials["test-account"], credentials["456"], "the accounts have distinguishable configs")
-
-	require.Len(t, lookedUpWith, 1)
-	assert.Same(t, credentials["456"], lookedUpWith[0], "the regions are looked up with the member account's config")
+	require.Len(t, ot.calls[0].accounts, 2, "both accounts are scanned")
+	management, member := ot.calls[0].accounts["test-account"], ot.calls[0].accounts["456"]
+	require.NotSame(t, management.Config.Credentials, member.Config.Credentials, "the accounts have distinguishable configs")
+	ot.requireLookedUpWithOwnConfig(t, management, 1)
+	ot.requireLookedUpWithOwnConfig(t, member, 1)
 }
 
-func TestAWSOrg_Initialize_RegionNotEnabledInLookupAccountIsUnverified(t *testing.T) {
+func TestAWSOrg_Initialize_DegradedMessageIsBoundedForLargeOrganizations(t *testing.T) {
 	t.Setenv("AWS_REGION", "us-east-1")
 
-	// No degraded status is expected: the mock fails the test on any call.
-	ot := newOrgRegionsTest(t, statushandler.NewMockStatusHandlerAPI(t))
-	// Even a resolver injected with SingleAccount set is used with the
-	// organization behaviour: opt-in regions are enabled per account, so a
-	// region not enabled in the lookup account may be enabled in others.
-	resolver := awslib.NewRegionResolverWithLookup(func(ctx context.Context, cfg aws.Config) ([]string, error) {
-		ot.lookups.Add(1)
-		return regionNotEnabledLookup(ctx, cfg)
-	})
-	resolver.SingleAccount = true
-	ot.org.RegionResolver = resolver
-	ot.run(t, []string{"me-south-1", "af-south-1"}, 2)
-
-	require.Len(t, ot.calls, 2)
-	for _, call := range ot.calls {
-		assert.Equal(t, awslib.ResolvedRegions{Included: []string{"af-south-1", "me-south-1"}, Unverified: true}, call.regions, "the list as typed")
-		require.Len(t, call.accounts, 2)
+	const nAccounts = 50
+	identities := make([]cloud.Identity, 0, nAccounts)
+	lookups := map[string]func(context.Context, aws.Config) ([]string, error){}
+	for i := range nAccounts {
+		id := fmt.Sprintf("%03d", i)
+		identities = append(identities, cloud.Identity{Account: id, AccountAlias: "member-" + id})
+		lookups[id] = regionNotEnabledLookup
 	}
-	assert.False(t, resolver.SingleAccount)
-	assert.Equal(t, int32(2), ot.lookups.Load(), "one lookup per listed region, remembered")
+
+	var degraded []string
+	statusHandler := statushandler.NewMockStatusHandlerAPI(t)
+	statusHandler.EXPECT().Degraded(mock.Anything).Run(func(msg string) { degraded = append(degraded, msg) }).Return()
+
+	ot := newOrgRegionsTest(t, statusHandler, lookups)
+	ot.org.AccountProvider = mockAccountProviderWithIdentities(identities)
+	ot.run(t, []string{"me-south-1", "ap-east-1"}, 1)
+
+	assert.Empty(t, ot.calls)
+	require.Len(t, degraded, 1)
+	requireBoundedAccountsMessage(t, degraded[0], nAccounts)
+}
+
+// requireBoundedAccountsMessage checks that msg names the listed regions, at
+// most 3 accounts and how many more there are, and is short.
+func requireBoundedAccountsMessage(t *testing.T, msg string, nAccounts int) {
+	t.Helper()
+	assert.Contains(t, msg, "ap-east-1")
+	assert.Contains(t, msg, "me-south-1")
+	assert.Equal(t, 3, strings.Count(msg, "account "), "names at most 3 accounts: %s", msg)
+	assert.Contains(t, msg, fmt.Sprintf("and %d more accounts", nAccounts-3))
+	assert.Less(t, len(msg), 1024)
 }
