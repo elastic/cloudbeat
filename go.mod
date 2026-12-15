@@ -59,7 +59,7 @@ require (
 	github.com/go-logr/logr v1.4.4
 	github.com/go-logr/zapr v1.3.0
 	github.com/go-viper/mapstructure/v2 v2.5.0
-	github.com/gocarina/gocsv v0.0.0-20261129215959-9e826906d645
+	github.com/gocarina/gocsv v0.0.0-20261212214654-b282c2f0144e
 	github.com/gofrs/uuid v4.4.0+incompatible
 	github.com/google/go-containerregistry v0.22.1
 	github.com/google/uuid v1.6.0
@@ -67,11 +67,11 @@ require (
 	github.com/hashicorp/go-uuid v1.0.4
 	github.com/huandu/xstrings v1.6.8
 	github.com/magefile/mage v1.17.2
-	github.com/masahiro331/go-xfs-filesystem v0.0.0-20261121071311-4626f2d5e0aa
+	github.com/masahiro331/go-xfs-filesystem v0.0.0-20261213015235-d48d0b257c96
 	github.com/microsoft/kiota-abstractions-go v1.12.4
 	github.com/microsoftgraph/msgraph-sdk-go v1.108.0
 	github.com/microsoftgraph/msgraph-sdk-go-core v1.4.1
-	github.com/mikefarah/yq/v4 v4.54.3
+	github.com/mikefarah/yq/v4 v4.55.1
 	github.com/mitchellh/gox v1.0.1
 	github.com/open-policy-agent/opa v1.23.2
 	github.com/pierrre/gotestcover v0.0.0-20160517101806-924dca7d15f0
@@ -369,7 +369,7 @@ require (
 	github.com/magiconair/properties v1.19.0 // indirect
 	github.com/masahiro331/go-disk v0.0.0-20261121071348-8e6f641d5017 // indirect
 	github.com/masahiro331/go-ebs-file v0.0.0-20261121071449-dba58da0e2ef // indirect
-	github.com/masahiro331/go-ext4-filesystem v0.0.0-20261121070946-2c847b6f8831 // indirect
+	github.com/masahiro331/go-ext4-filesystem v0.0.0-20261213015459-b74ca1e15541 // indirect
 	github.com/masahiro331/go-mvn-version v0.0.0-20260119054159-d21fcd2e7de1 // indirect
 	github.com/masahiro331/go-vmdk-parser v0.0.0-20261019230602-b5e948eded9e // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
@@ -471,12 +471,12 @@ require (
 	github.com/twitchtv/twirp v8.1.3+incompatible // indirect
 	github.com/ulikunitz/xz v0.5.18 // indirect
 	github.com/valyala/fastjson v1.6.10 // indirect
-	github.com/vektah/gqlparser/v2 v2.5.65 // indirect
+	github.com/vektah/gqlparser/v2 v2.5.66 // indirect
 	github.com/vmihailenco/msgpack/v5 v5.4.1 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
-	github.com/xdg-go/scram v1.4.0 // indirect
+	github.com/xdg-go/scram v1.4.1 // indirect
 	github.com/xdg-go/stringprep v1.0.5 // indirect
 	github.com/xeipuuv/gojsonpointer v0.0.0-20190905194746-02993c407bfb // indirect
 	github.com/xeipuuv/gojsonreference v0.0.0-20180127040603-bd5ef7bd5415 // indirect
