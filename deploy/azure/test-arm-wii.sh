@@ -104,10 +104,12 @@ expect_eq "prod-project credential count" "$(jq length <<<"$fic")" "1"
 
 expect_monitoring_reader prod-project "$last_connector_id"
 first_connector_id=$last_connector_id
-deploy_ok prod-project "$(query production project gcp europe-west1)" \
+# The portal gives each run a new deployment name, so a second run of the same link must reuse the identity.
+deploy_ok prod-project-again "$(query production project gcp europe-west1)" \
     "https://workload-identity-issuer.europe-west1.gcp.svc.elastic.cloud/orgs/$org" "project:$rid"
-expect_eq "prod-project redeploy connector id" "$last_connector_id" "$first_connector_id"
-expect_monitoring_reader prod-project-redeploy "$last_connector_id"
+expect_eq "prod-project-again connector id" "$last_connector_id" "$first_connector_id"
+expect_monitoring_reader prod-project-again "$last_connector_id"
+expect_eq "prod-project-again identity count" "$(az identity list -g "$rg" --query 'length([])' -o tsv)" "2"
 
 deploy_ok qa-deployment "$(query qa deployment azure eastus2)" \
     "https://workload-identity-issuer.eastus2.azure.svc.qa.elastic.cloud/orgs/$org" "deployment:$rid"

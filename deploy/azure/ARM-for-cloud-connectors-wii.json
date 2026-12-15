@@ -54,7 +54,7 @@
         "useEchProductionIssuer": "[and(equals(variables('elastic').elasticResourceType, 'deployment'), equals(variables('elastic').elasticCloudEnvironment, 'production'))]",
         "workloadIdentityIssuer": "[format('https://workload-identity-issuer.{0}.{1}.{2}/orgs/{3}', if(variables('useEchProductionIssuer'), 'us-east-1', variables('elastic').elasticCloudRegion), if(variables('useEchProductionIssuer'), 'aws', variables('elastic').elasticCloudProvider), variables('environmentDomains')[variables('elastic').elasticCloudEnvironment], variables('elastic').elasticOrganizationId)]",
         "workloadIdentitySubject": "[format('{0}:{1}', variables('elastic').elasticResourceType, variables('elastic').elasticResourceId)]",
-        "elasticCloudConnectorId": "[guid(subscription().subscriptionId, resourceGroup().id, deployment().name)]",
+        "elasticCloudConnectorId": "[guid(subscription().subscriptionId, resourceGroup().id, variables('elastic').elasticOrganizationId, variables('elastic').elasticCloudEnvironment, variables('workloadIdentitySubject'))]",
         "userAssignedIdentityName": "[concat('ElasticCloudIdentity-', variables('elasticCloudConnectorId'))]",
         "federatedIdentityCredentialsName": "[concat(variables('userAssignedIdentityName'), '/', 'fic-', uniqueString(resourceGroup().id))]",
         "roleAssignmentDeploymentName": "[concat('ElasticCloudRoleAssignment-', variables('elasticCloudConnectorId'))]"
