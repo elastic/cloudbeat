@@ -66,6 +66,7 @@ type Provider struct {
 	clients       map[string]Client
 	controlClient ControlClient
 	accountId     string
+	defaultRegion string
 }
 
 type Client interface {

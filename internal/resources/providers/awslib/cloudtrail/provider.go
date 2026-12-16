@@ -74,8 +74,27 @@ func (p Provider) DescribeTrails(ctx context.Context) ([]TrailInfo, error) {
 	return result, nil
 }
 
+// clientForTrail returns the client of the trail's home region when one is configured.
+// A trail without a home region uses the default client, as before region filtering.
+// A multi-region trail whose home region is not scanned can be read through any region,
+// so it falls back to the default client. Anything else has no usable client.
+func (p Provider) clientForTrail(trail types.Trail) (Client, error) {
+	if trail.HomeRegion == nil {
+		return awslib.GetDefaultClient(p.clients)
+	}
+	if client, ok := p.clients[*trail.HomeRegion]; ok {
+		return client, nil
+	}
+
+	if trail.IsMultiRegionTrail != nil && *trail.IsMultiRegionTrail {
+		return awslib.GetDefaultClient(p.clients)
+	}
+
+	return nil, awslib.ErrClientNotFound
+}
+
 func (p Provider) getTrailStatus(ctx context.Context, trail types.Trail) (*cloudtrail.GetTrailStatusOutput, error) {
-	client, err := awslib.GetClient(trail.HomeRegion, p.clients)
+	client, err := p.clientForTrail(trail)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +103,7 @@ func (p Provider) getTrailStatus(ctx context.Context, trail types.Trail) (*cloud
 }
 
 func (p Provider) getEventSelectors(ctx context.Context, trail types.Trail) ([]types.EventSelector, error) {
-	client, err := awslib.GetClient(trail.HomeRegion, p.clients)
+	client, err := p.clientForTrail(trail)
 	if err != nil {
 		return nil, err
 	}
