@@ -84,3 +84,57 @@ func TestPartitionFromRegion(t *testing.T) {
 		})
 	}
 }
+
+func TestGetDefaultClient(t *testing.T) {
+	tests := []struct {
+		name    string
+		list    map[string]string
+		want    string
+		wantErr error
+	}{
+		{
+			name: "falls back to the first region in sorted order",
+			list: map[string]string{"eu-west-1": "eu", "ap-south-1": "ap", "me-south-1": "me"},
+			want: "ap",
+		},
+		{
+			name: "prefers us-east-1",
+			list: map[string]string{"us-east-1": "use1", "ap-south-1": "ap"},
+			want: "use1",
+		},
+		{
+			name: "prefers us-gov-east-1 over other gov regions",
+			list: map[string]string{"us-gov-west-1": "west", "us-gov-east-1": "east"},
+			want: "east",
+		},
+		{
+			name:    "empty map",
+			list:    map[string]string{},
+			wantErr: ErrClientNotFound,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := GetDefaultClient(tt.list)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDefaultRegionForPartition(t *testing.T) {
+	tests := map[string]string{
+		"us-gov-west-1": "us-gov-east-1",
+		"eu-west-1":     "us-east-1",
+		"":              "us-east-1",
+	}
+	for region, want := range tests {
+		t.Run(region, func(t *testing.T) {
+			assert.Equal(t, want, DefaultRegionForPartition(region))
+		})
+	}
+}

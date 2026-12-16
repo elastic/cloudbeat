@@ -19,6 +19,8 @@ package awslib
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/elastic/cloudbeat/internal/resources/utils/pointers"
@@ -63,7 +65,25 @@ func GetDefaultClient[T any](list map[string]T) (T, error) {
 		return c, nil
 	}
 
-	return c, ErrClientNotFound
+	if len(list) == 0 {
+		return c, ErrClientNotFound
+	}
+
+	// Neither default region is present (e.g. the user excluded it, or the
+	// account is in another partition): pick the first region in sorted order
+	// so the result is deterministic.
+	regions := slices.Sorted(maps.Keys(list))
+
+	return list[regions[0]], nil
+}
+
+// DefaultRegionForPartition returns the default region of the partition the given region belongs to.
+func DefaultRegionForPartition(region string) string {
+	if PartitionFromRegion(region) == GovCloudPartition {
+		return DefaultGovRegion
+	}
+
+	return DefaultRegion
 }
 
 func GetClient[T any](region *string, list map[string]T) (T, error) {
