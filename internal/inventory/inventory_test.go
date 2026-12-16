@@ -21,6 +21,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
@@ -213,6 +214,57 @@ func TestAssetInventory_Period(t *testing.T) {
 	<-ctx.Done()
 	val := atomic.LoadInt64(&cycleCounter)
 	assert.Equal(t, int64(2), val, "Expected to run 2 cycles, got %d", val)
+}
+
+func TestAssetInventory_DoesNotStartACycleWhileOneIsRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := func() time.Time { return time.Date(2024, 1, 1, 1, 1, 1, 0, time.Local) }
+
+		publisher := NewMockAssetPublisher(t)
+		publisher.EXPECT().PublishAll(mock.Anything).Maybe()
+
+		var cycles atomic.Int64
+		finishCycle := make(chan struct{})
+		fetcher := NewMockAssetFetcher(t)
+		fetcher.EXPECT().Fetch(mock.Anything, mock.Anything).Run(func(_ context.Context, _ chan<- AssetEvent) {
+			cycles.Add(1)
+			<-finishCycle
+		})
+
+		inventory := AssetInventory{
+			logger:              testhelper.NewLogger(t),
+			fetchers:            []AssetFetcher{fetcher},
+			publisher:           publisher,
+			bufferFlushInterval: 10 * time.Second,
+			bufferMaxSize:       1,
+			period:              time.Minute,
+			assetCh:             make(chan AssetEvent),
+			now:                 now,
+			namespace:           "default",
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			inventory.Run(ctx)
+		}()
+
+		// The period ends 3 times while the first cycle is running.
+		time.Sleep(3*time.Minute + 30*time.Second)
+		synctest.Wait()
+		assert.EqualValues(t, 1, cycles.Load(), "a cycle must not start while the first cycle is running")
+
+		// The first cycle finishes, so the next period starts a cycle.
+		finishCycle <- struct{}{}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.EqualValues(t, 2, cycles.Load(), "a cycle must start in the period after the first cycle finished")
+
+		finishCycle <- struct{}{}
+		cancel()
+		<-stopped
+	})
 }
 
 func TestAssetInventory_RunAllFetchersOnce(t *testing.T) {

@@ -98,6 +98,9 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 	if err != nil {
 		return nil, err
 	}
+	// The fetcher of each account takes one of these slots while it runs, so that the memory in use does not grow
+	// with the number of accounts in the organization.
+	accountSlots := inventory.NewAccountSlots(s.cfg.CloudConfig.AccountConcurrency())
 	var fetchers []inventory.AssetFetcher
 	stsClient := sts.NewFromConfig(rootRoleConfig)
 	for _, identity := range accountIdentities {
@@ -111,9 +114,12 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 			s.logger.Infof("Skipping identity on purpose %+v", identity)
 			continue
 		}
-		accountFetchers := awsfetcher.New(ctx, s.logger, &identity, assumedRoleConfig, statusHandler)
-		fetchers = append(fetchers, accountFetchers...)
+		fetchers = append(fetchers, inventory.NewAccountFetcher(s.logger, identity.Account, accountSlots,
+			func(ctx context.Context) []inventory.AssetFetcher {
+				return awsfetcher.New(ctx, s.logger, &identity, assumedRoleConfig, statusHandler)
+			}))
 	}
+	s.logger.Infof("Fetching %d accounts, %d at the same time", len(fetchers), cap(accountSlots))
 
 	return fetchers, nil
 }

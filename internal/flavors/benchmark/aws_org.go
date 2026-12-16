@@ -68,9 +68,26 @@ func (a *AWSOrg) NewBenchmark(ctx context.Context, log *clog.Logger, cfg *config
 		return nil, err
 	}
 
+	log.Infof("Fetching %d accounts at the same time", cfg.CloudConfig.AccountConcurrency())
+
 	return builder.New(
 		builder.WithBenchmarkDataProvider(bdp),
+		// There are fetchers for each account, so the manager fetches a limited number of accounts at the same
+		// time and the memory in use does not grow with the number of accounts in the organization.
+		builder.WithAccountFetchers(awsOrgFetcherAccount),
 	).Build(ctx, log, cfg, resourceCh, reg, a.StatusHandler)
+}
+
+// awsOrgFetcherKey returns the key in the registry of a fetcher of an account.
+func awsOrgFetcherKey(accountID string, fetcher string) string {
+	return accountID + "-" + fetcher
+}
+
+// awsOrgFetcherAccount returns the account of a fetcher from its key in the registry.
+// An AWS account ID is 12 digits, so it ends at the first "-" of the key.
+func awsOrgFetcherAccount(key string) string {
+	accountID, _, _ := strings.Cut(key, "-")
+	return accountID
 }
 
 //revive:disable-next-line:function-result-limit
@@ -124,7 +141,7 @@ func (a *AWSOrg) initialize(ctx context.Context, log *clog.Logger, cfg *config.C
 			m := make(registry.FetchersMap)
 			for accountId, fetchersMap := range fm {
 				for key, fetcher := range fetchersMap {
-					m[fmt.Sprintf("%s-%s", accountId, key)] = fetcher
+					m[awsOrgFetcherKey(accountId, key)] = fetcher
 				}
 			}
 
