@@ -97,6 +97,95 @@ func TestMultiRegionWrapper_NewMultiRegionClients(t *testing.T) {
 	}
 }
 
+func TestMultiRegionWrapper_NewMultiRegionClients_Regions(t *testing.T) {
+	const apRegion = "ap-south-1"
+	allThree := []string{usRegion, euRegion, apRegion}
+
+	tests := []struct {
+		name         string
+		selectorErr  error
+		selected     []string
+		regions      []string
+		cfgRegion    string
+		wantKeys     []string
+		wantNotBuilt []string
+		// wantNoLookup is true when the selector must not be called.
+		wantNoLookup bool
+	}{
+		{
+			name:         "configured regions are used as given without a lookup",
+			selected:     allThree,
+			regions:      []string{euRegion, apRegion},
+			cfgRegion:    euRegion,
+			wantKeys:     []string{euRegion, apRegion},
+			wantNotBuilt: []string{usRegion},
+			wantNoLookup: true,
+		},
+		{
+			name:         "configured regions the selector would not return are built",
+			selected:     []string{usRegion},
+			regions:      []string{euRegion},
+			cfgRegion:    usRegion,
+			wantKeys:     []string{euRegion},
+			wantNotBuilt: []string{usRegion},
+			wantNoLookup: true,
+		},
+		{
+			name:         "configured regions are used when the selector would fail",
+			selectorErr:  errors.New("AuthFailure"),
+			regions:      []string{"af-south-1", euRegion},
+			cfgRegion:    usRegion,
+			wantKeys:     []string{"af-south-1", euRegion},
+			wantNotBuilt: []string{usRegion},
+			wantNoLookup: true,
+		},
+		{
+			name:     "nil regions keeps every selected region",
+			selected: allThree,
+			wantKeys: allThree,
+		},
+		{
+			name:        "selector failure without configured regions falls back to the config region",
+			selectorErr: errors.New("fail to query endpoint"),
+			cfgRegion:   usRegion,
+			wantKeys:    []string{usRegion},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			selector := &MockRegionsSelector{}
+			if tt.selectorErr != nil {
+				selector.On("Regions", mock.Anything, mock.Anything).Return(nil, tt.selectorErr)
+			} else {
+				selector.On("Regions", mock.Anything, mock.Anything).Return(tt.selected, nil)
+			}
+
+			var built []string
+			factory := func(cfg aws.Config) string {
+				built = append(built, cfg.Region)
+				return cfg.Region
+			}
+
+			f := MultiRegionClientFactory[string]{Regions: tt.regions}
+			clients := f.NewMultiRegionClients(t.Context(), selector, aws.Config{Region: tt.cfgRegion}, factory, testhelper.NewLogger(t)).GetMultiRegionsClientMap()
+
+			assert.ElementsMatch(t, tt.wantKeys, lo.Keys(clients))
+			for region, client := range clients {
+				assert.Equal(t, region, client, "the client is built for its region")
+			}
+			if tt.wantNoLookup {
+				selector.AssertNotCalled(t, "Regions", mock.Anything, mock.Anything)
+			} else {
+				selector.AssertNumberOfCalls(t, "Regions", 1)
+			}
+			for _, region := range tt.wantNotBuilt {
+				assert.NotContains(t, built, region)
+			}
+		})
+	}
+}
+
 func TestMultiRegionFetch(t *testing.T) {
 	type testCase[T any] struct {
 		name    string

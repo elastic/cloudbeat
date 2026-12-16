@@ -24,13 +24,16 @@ import (
 	"strings"
 	"time"
 
+	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/elastic/beats/v7/libbeat/beat"
 
 	"github.com/elastic/cloudbeat/internal/config"
+	"github.com/elastic/cloudbeat/internal/dataprovider/providers/cloud"
 	"github.com/elastic/cloudbeat/internal/infra/clog"
 	"github.com/elastic/cloudbeat/internal/inventory"
 	"github.com/elastic/cloudbeat/internal/inventory/azurefetcher"
 	"github.com/elastic/cloudbeat/internal/inventory/gcpfetcher"
+	"github.com/elastic/cloudbeat/internal/resources/providers/awslib"
 	"github.com/elastic/cloudbeat/internal/resources/providers/azurelib"
 	azure_auth "github.com/elastic/cloudbeat/internal/resources/providers/azurelib/auth"
 	gcp_auth "github.com/elastic/cloudbeat/internal/resources/providers/gcplib/auth"
@@ -47,6 +50,16 @@ type strategy struct {
 	logger        *clog.Logger
 	cfg           *config.Config
 	statusHandler statushandler.StatusHandlerAPI
+
+	// regionResolver resolves the configured AWS regions of the single
+	// account. A nil value means awslib.NewRegionResolver().
+	regionResolver *awslib.RegionResolver
+	// newRegionResolver makes the region resolver of one organization member
+	// account. A nil value means awslib.NewRegionResolver().
+	newRegionResolver func(account string) *awslib.RegionResolver
+	// newAWSFetchers builds the fetchers of one AWS account. A nil value means
+	// awsfetcher.New.
+	newAWSFetchers func(context.Context, *clog.Logger, *cloud.Identity, awssdk.Config, statushandler.StatusHandlerAPI, awslib.ResolvedRegions) []inventory.AssetFetcher
 }
 
 func (s *strategy) NewAssetInventory(ctx context.Context, client beat.Client) (inventory.AssetInventory, error) {

@@ -24,6 +24,7 @@ import (
 
 	"github.com/elastic/beats/v7/pkg/config"
 	"github.com/elastic/beats/v7/x-pack/libbeat/common/aws"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -440,4 +441,105 @@ config:
 			s.Equal(test.expectedCloudConfig, c.CloudConfig)
 		})
 	}
+}
+
+func TestAwsRegions(t *testing.T) {
+	tests := map[string]struct {
+		config   string
+		expected []string
+	}{
+		"regions listed": {
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      regions: ["eu-west-1", "us-east-1"]
+`,
+			expected: []string{"eu-west-1", "us-east-1"},
+		},
+		"no regions key": {
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      account_type: single-account
+`,
+			expected: nil,
+		},
+		"null item": {
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      regions: [null, "eu-west-1"]
+`,
+			expected: []string{"", "eu-west-1"},
+		},
+		"empty string item": {
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      regions: ["", "eu-west-1"]
+`,
+			expected: []string{"", "eu-west-1"},
+		},
+		"quoted wildcard keeps its quote characters": {
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      regions: ['"*"']
+`,
+			expected: []string{`"*"`},
+		},
+		"bare regions key": {
+			config: `
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      regions:
+`,
+			expected: nil,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := config.NewConfigFrom(test.config)
+			require.NoError(t, err)
+
+			c, err := New(cfg)
+			require.NoError(t, err)
+
+			if len(test.expected) == 0 {
+				require.Empty(t, c.CloudConfig.Aws.Regions)
+				return
+			}
+			require.Equal(t, test.expected, c.CloudConfig.Aws.Regions)
+		})
+	}
+}
+
+// An agent that does not know a newer aws setting must ignore it rather than fail.
+func TestAwsUnknownKeyIgnored(t *testing.T) {
+	cfg, err := config.NewConfigFrom(`
+config:
+  v1:
+    benchmark: cis_aws
+    aws:
+      account_type: single-account
+      some_future_setting: true
+`)
+	require.NoError(t, err)
+
+	c, err := New(cfg)
+	require.NoError(t, err)
+	require.Equal(t, SingleAccount, c.CloudConfig.Aws.AccountType)
 }
