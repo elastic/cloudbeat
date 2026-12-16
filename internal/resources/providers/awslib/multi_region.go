@@ -42,8 +42,15 @@ type CrossRegionFactory[T any] interface {
 }
 
 type (
-	MultiRegionClientFactory[T any] struct{}
-	multiRegionWrapper[T any]       struct {
+	// MultiRegionClientFactory builds one client per region.
+	// Regions, when non-empty, is the list of regions to build clients for, as resolved for the
+	// account by RegionResolver (ResolvedRegions.Included): one client is built for each of them as
+	// given and the selector is not called. When empty, every region the selector returns is used,
+	// and when the selector fails, the config's region is used.
+	MultiRegionClientFactory[T any] struct {
+		Regions []string
+	}
+	multiRegionWrapper[T any] struct {
 		clients map[string]T
 	}
 )
@@ -51,11 +58,7 @@ type (
 // NewMultiRegionClients is a utility function that is used to create a map of client instances of a given type T for multiple regions.
 func (w *MultiRegionClientFactory[T]) NewMultiRegionClients(ctx context.Context, selector RegionsSelector, cfg aws.Config, factory func(cfg aws.Config) T, log *clog.Logger) CrossRegionFetcher[T] {
 	clientsMap := make(map[string]T, 0)
-	regionList, err := selector.Regions(ctx, cfg)
-	if err != nil {
-		log.Errorf("Region '%s' selected after failure to retrieve aws regions: %v", cfg.Region, err)
-		regionList = []string{cfg.Region}
-	}
+	regionList := w.regions(ctx, selector, cfg, log)
 	for _, region := range regionList {
 		cfg.Region = region
 		clientsMap[region] = factory(cfg)
@@ -66,6 +69,22 @@ func (w *MultiRegionClientFactory[T]) NewMultiRegionClients(ctx context.Context,
 	}
 
 	return wrapper
+}
+
+// regions returns the regions to build clients for: Regions when set, which
+// were already resolved for the account, otherwise the regions the selector
+// returns.
+func (w *MultiRegionClientFactory[T]) regions(ctx context.Context, selector RegionsSelector, cfg aws.Config, log *clog.Logger) []string {
+	if len(w.Regions) > 0 {
+		return w.Regions
+	}
+
+	regionList, err := selector.Regions(ctx, cfg)
+	if err != nil {
+		log.Errorf("Region '%s' selected after failure to retrieve aws regions: %v", cfg.Region, err)
+		regionList = []string{cfg.Region}
+	}
+	return regionList
 }
 
 // MultiRegionFetch retrieves resources from multiple regions concurrently using the provided fetcher function.
