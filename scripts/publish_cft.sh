@@ -6,7 +6,7 @@ function upload_file() {
     local remote_file_prefix=${2:?Missing remote file name}
     local cft_version=${3:?Missing version}
     local cft_version_zero_patch="${cft_version%.*}.0"
-    local remote_file="${remote_file_prefix}-${cft_version_zero_patch}.yml"
+    local remote_file="${remote_file_prefix}-${cft_version_zero_patch}.${local_file##*.}"
 
     sed --in-place'' "s/CFT_VERSION/$cft_version/g" "$local_file"
 
@@ -65,4 +65,7 @@ upload_file deploy/cloudformation/federated-identity-aws.yml \
     "${version}"
 upload_file deploy/cloudformation/federated-identity-wii-aws.yml \
     "cloudformation-federated-identity-wii-aws" \
+    "${version}"
+upload_file deploy/azure/ARM-for-cloud-connectors-wii.json \
+    "arm-federated-identity-wii-azure" \
     "${version}"
