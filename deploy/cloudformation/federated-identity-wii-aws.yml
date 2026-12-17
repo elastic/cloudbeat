@@ -282,7 +282,7 @@ Resources:
     Type: Custom::WiiOidcProvider
     Properties:
       ServiceToken: !GetAtt WiiOidcProviderFunction.Arn
-      ServiceTimeout: "600"
+      ServiceTimeout: "180"
       Url: !Sub
         - https://workload-identity-issuer.${IssuerRegion}.${IssuerProvider}.${Domain}/orgs/${ElasticOrganizationId}
         - Domain: !FindInMap
