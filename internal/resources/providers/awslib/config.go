@@ -64,10 +64,21 @@ func InitializeAWSConfig(cfg libbeataws.ConfigAWS, logger *logp.Logger) (*aws.Co
 	return &awsConfig, nil
 }
 
+// wiiSTSAudience is the audience of the workload identity token that AWS STS accepts.
+// The customer's IAM OIDC provider lists it as a client ID.
+const wiiSTSAudience = "sts.amazonaws.com"
+
 // InitializeAWSConfigCloudConnectors initializes AWS config for Cloud Connectors deployment.
-// It automatically selects between OIDC-based authentication (if JWT token is available)
-// or IRSA-based authentication, both using multi-role assumption chains.
+// The agentless controller selects the authentication flow through the environment:
+//   - Workload Identity (WORKLOAD_IDENTITY_ISSUER_URL): the customer's role is assumed directly.
+//   - IRSA or OIDC: the customer's role is assumed through the Elastic global role.
+//
+// Workload Identity is checked first, the same order libbeat uses.
 func InitializeAWSConfigCloudConnectors(ctx context.Context, cfg config.AwsConfig) (*aws.Config, error) {
+	if issuerURL := os.Getenv(identityfederation.WIIIssuerURLEnvVar); issuerURL != "" {
+		return NewAWSConfigWIIChain(ctx, issuerURL, cfg)
+	}
+
 	irsaFilePath := os.Getenv(identityfederation.AWSIRSATokenFileEnvVar)
 	if irsaFilePath != "" {
 		return NewAWSConfigIRSAChain(ctx, cfg)
@@ -79,6 +90,56 @@ func InitializeAWSConfigCloudConnectors(ctx context.Context, cfg config.AwsConfi
 	}
 
 	return nil, errors.New("unable to initialize AWS config for Cloud Connectors: no authentication method available")
+}
+
+// NewAWSConfigWIIChain creates an AWS config that assumes the customer's role directly, using
+// AssumeRoleWithWebIdentity with a token from the Elastic workload identity issuer.
+// The token is fetched over mTLS with the client certificate the agentless controller mounts.
+// There is no Elastic global role and no external ID in this flow: the customer's role trusts
+// the issuer of the organization and binds the token subject to one deployment or project.
+func NewAWSConfigWIIChain(ctx context.Context, issuerURL string, cfg config.AwsConfig) (*aws.Config, error) {
+	certFile := os.Getenv(identityfederation.WIISSLCertFileEnvVar)
+	keyFile := os.Getenv(identityfederation.WIISSLKeyFileEnvVar)
+	if certFile == "" || keyFile == "" {
+		return nil, fmt.Errorf(
+			"%s and %s must be set when %s is configured",
+			identityfederation.WIISSLCertFileEnvVar,
+			identityfederation.WIISSLKeyFileEnvVar,
+			identityfederation.WIIIssuerURLEnvVar,
+		)
+	}
+	if cfg.Cred.RoleArn == "" {
+		return nil, errors.New("role_arn is required for Workload Identity authentication")
+	}
+
+	tokenSource, err := identityfederation.NewWIITokenSource(issuerURL, certFile, keyFile, wiiSTSAudience, clog.NewLogger("aws").Logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure the workload identity token source: %w", err)
+	}
+
+	awsConfig, err := LoadDefaultConfigWithRegion(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	observability.AppendAWSMiddlewares(awsConfig)
+
+	chain := []identityfederation.AWSRoleChainingStep{
+		// Remote Role via Web Identity
+		&identityfederation.AWSWIIWebIdentityStep{
+			RoleARN:     cfg.Cred.RoleArn,
+			TokenSource: tokenSource,
+			Options: func(o *stscreds.WebIdentityRoleOptions) {
+				o.RoleSessionName = "cloudbeat-remote-role"
+				o.Duration = cfg.Cred.AssumeRoleDuration
+			},
+		},
+	}
+
+	retConf := identityfederation.AWSConfigRoleChaining(*awsConfig, chain)
+	retConf.Retryer = awsConfigRetrier
+
+	return retConf, nil
 }
 
 // NewAWSConfigIRSAChain creates an AWS config using IRSA (IAM Roles for Service Accounts) with role chaining.
