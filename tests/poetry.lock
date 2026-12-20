@@ -1024,29 +1024,29 @@ vectorstore-mmr = ["numpy (>=1)", "simsimd (>=3)"]
 
 [[package]]
 name = "elasticsearch"
-version = "9.6.1"
+version = "9.6.2"
 description = "Python client for Elasticsearch"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 markers = "python_version >= \"3.11\""
 files = [
-    {file = "elasticsearch-9.6.1-py3-none-any.whl", hash = "sha256:4f28dade6bd13320f064e0e02164be97f4db4d5cce032b7bb72178e4bf627f0a"},
-    {file = "elasticsearch-9.6.1.tar.gz", hash = "sha256:9a202de46ec0319f9531fa307c1c5c8585a1848fb2b6d2b8b0d2b15826ff1319"},
+    {file = "elasticsearch-9.6.2-py3-none-any.whl", hash = "sha256:5b42443b92e0381534cac9a91f525134d03f32cc60b40ab97781fb27a62958e8"},
+    {file = "elasticsearch-9.6.2.tar.gz", hash = "sha256:e7e8c79ef03c44f1708af7dc57eef3e7b02a63f982fcc865653cdab84b08ac0e"},
 ]
 
 [package.dependencies]
 anyio = "*"
-elastic-transport = ">=9.6.0,<10"
+elastic-transport = ">=9.6.1,<10"
 python-dateutil = "*"
 sniffio = "*"
 typing-extensions = "*"
 
 [package.extras]
 async = ["aiohttp (>=3,<4)"]
-dev = ["aiohttp", "anyio[trio]", "black", "build", "coverage", "httpx", "isort", "jinja2", "mapbox-vector-tile", "mypy", "nox", "numpy", "orjson", "pandas", "pyarrow ; python_version < \"3.14\"", "pydantic", "pyright", "pytest", "pytest-asyncio", "pytest-cov", "pytest-mock", "python-dateutil", "pyyaml (>=5.4)", "requests (>=2,<3)", "simsimd", "tqdm", "twine", "types-python-dateutil", "types-tqdm", "unasync"]
+dev = ["aiohttp", "anyio[trio]", "black", "build", "coverage", "httpx", "isort", "jinja2", "mapbox-vector-tile", "meteorjson (>=3.13,<4)", "mypy", "nox", "numpy", "pandas", "pyarrow ; python_version < \"3.14\"", "pydantic", "pyright", "pytest", "pytest-asyncio", "pytest-cov", "pytest-mock", "python-dateutil", "pyyaml (>=5.4)", "requests (>=2,<3)", "simsimd", "tqdm", "twine", "types-python-dateutil", "types-tqdm", "unasync"]
 docs = ["sphinx", "sphinx-autodoc-typehints", "sphinx-rtd-theme (>=2.0)"]
-orjson = ["orjson (>=3)"]
+meteorjson = ["meteorjson (>=3.13,<4)"]
 pyarrow = ["pyarrow (>=1)"]
 requests = ["requests (>=2.4.0,!=2.32.2,<3.0.0)"]
 vectorstore-mmr = ["numpy (>=1)", "simsimd (>=3)"]
