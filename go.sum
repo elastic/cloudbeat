@@ -952,8 +952,8 @@ github.com/onsi/ginkgo/v2 v2.37.0 h1:BvjLVnxfyeQIBZDHuKXMpbW/rJWfegBxsGkw7n04mTA
 github.com/onsi/ginkgo/v2 v2.37.0/go.mod h1:kkLpw3y0uKVZHejGixkC77HvXTQt25F6RaUIKHQym4I=
 github.com/onsi/gomega v1.44.0 h1:eAiGl3Pw5jz5GQdDff0BcxYpAX1JxW8xD7mFUuwNfZQ=
 github.com/onsi/gomega v1.44.0/go.mod h1:e/C2HwaZ1DhvjzXXuFhcR7hY7Sh9pl7MmoWKEjzwcdA=
-github.com/open-policy-agent/opa v1.23.2 h1:hvCPmbcpWyAt7+Np+UR6gskHx4oVF3D2ldf9ibTPR/w=
-github.com/open-policy-agent/opa v1.23.2/go.mod h1:lADRORxyzBBUzp1zdt0osf2YT8JUlwzYJY5UZrOUOsQ=
+github.com/open-policy-agent/opa v1.23.3 h1:GElFq/meOkzDyz5QTkSsXhHrABa6WzsbrvcLqRqa77M=
+github.com/open-policy-agent/opa v1.23.3/go.mod h1:1GShyhhuXESCGM/MnSAEI22H7jPxiyEbKtg0uOijFhM=
 github.com/open-telemetry/opentelemetry-collector-contrib/exporter/elasticsearchexporter v0.166.0 h1:6f+mrW1HrJ6RNezFLmKmIPBsC5qfjtBunsEJZ9FpF2E=
 github.com/open-telemetry/opentelemetry-collector-contrib/exporter/elasticsearchexporter v0.166.0/go.mod h1:/hFR2cyaH8903zo/OLgew6FhQKs1cbHt3sL3q+MrGMs=
 github.com/open-telemetry/opentelemetry-collector-contrib/internal/common v0.166.0 h1:amgvicJa9i9tARjRJZSe4jfe9AyGp3gUYLeXyT/C81s=
