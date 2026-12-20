@@ -100,9 +100,9 @@ require (
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	gotest.tools/gotestsum v1.13.0
-	k8s.io/api v0.37.4
-	k8s.io/apimachinery v0.37.4
-	k8s.io/client-go v0.37.4
+	k8s.io/api v0.38.0
+	k8s.io/apimachinery v0.38.0
+	k8s.io/client-go v0.38.0
 	k8s.io/klog/v2 v2.140.0
 	modernc.org/sqlite v1.64.0
 )
@@ -243,7 +243,6 @@ require (
 	github.com/elastic/gosigar v0.14.5-0.20261124213408-549d0c417291 // indirect
 	github.com/elastic/sarama v1.19.1-0.20261105163725-10d0ecc585be // indirect
 	github.com/elliotchance/orderedmap v1.10.0 // indirect
-	github.com/emicklei/go-restful/v3 v3.14.0 // indirect
 	github.com/emirpasic/gods v1.18.1 // indirect
 	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261014170222-9c4befd3c419 // indirect
 	github.com/envoyproxy/protoc-gen-validate v1.3.3 // indirect
@@ -278,14 +277,11 @@ require (
 	github.com/go-openapi/runtime/server-middleware v0.34.0 // indirect
 	github.com/go-openapi/spec v1.0.3 // indirect
 	github.com/go-openapi/strfmt v0.28.0 // indirect
-	github.com/go-openapi/swag v0.30.0 // indirect
-	github.com/go-openapi/swag/cmdutils v0.30.0 // indirect
 	github.com/go-openapi/swag/conv v0.30.0 // indirect
 	github.com/go-openapi/swag/fileutils v0.30.0 // indirect
 	github.com/go-openapi/swag/jsonutils v0.30.0 // indirect
 	github.com/go-openapi/swag/loading v0.30.0 // indirect
 	github.com/go-openapi/swag/mangling v0.30.0 // indirect
-	github.com/go-openapi/swag/netutils v0.30.0 // indirect
 	github.com/go-openapi/swag/pools v0.30.0 // indirect
 	github.com/go-openapi/swag/stringutils v0.30.0 // indirect
 	github.com/go-openapi/swag/typeutils v0.30.0 // indirect
@@ -421,7 +417,7 @@ require (
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/pandatix/go-cvss v0.6.4 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
-	github.com/peterbourgon/diskv v2.0.1+incompatible // indirect
+	github.com/peterbourgon/diskv/v3 v3.0.1 // indirect
 	github.com/pierrec/lz4/v4 v4.1.35 // indirect
 	github.com/pjbgf/sha1cd v0.8.0 // indirect
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
@@ -547,10 +543,10 @@ require (
 	howett.net/plist v1.0.1 // indirect
 	k8s.io/apiextensions-apiserver v0.37.4 // indirect
 	k8s.io/apiserver v0.37.4 // indirect
-	k8s.io/cli-runtime v0.37.4 // indirect
-	k8s.io/component-base v0.37.4 // indirect
-	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
-	k8s.io/kubectl v0.37.4 // indirect
+	k8s.io/cli-runtime v0.38.0 // indirect
+	k8s.io/component-base v0.38.0 // indirect
+	k8s.io/kube-openapi v0.0.0-20261014044854-ca3452a79603 // indirect
+	k8s.io/kubectl v0.38.0 // indirect
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3 // indirect
 	kernel.org/pub/linux/libs/security/libcap/cap v1.2.78 // indirect
 	kernel.org/pub/linux/libs/security/libcap/psx v1.2.78 // indirect
@@ -561,10 +557,10 @@ require (
 	oras.land/oras-go/v2 v2.7.1 // indirect
 	sigs.k8s.io/controller-runtime v0.25.3 // indirect
 	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 // indirect
-	sigs.k8s.io/kustomize/api v0.21.2 // indirect
-	sigs.k8s.io/kustomize/kyaml v0.21.2 // indirect
+	sigs.k8s.io/kustomize/api v0.21.3 // indirect
+	sigs.k8s.io/kustomize/kyaml v0.21.3 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
-	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
+	sigs.k8s.io/structured-merge-diff/v7 v7.0.1 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
