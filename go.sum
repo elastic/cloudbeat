@@ -226,8 +226,8 @@ github.com/aws/aws-sdk-go-v2/service/accessanalyzer v1.59.2 h1:egGmXGRCvrjTc7XZ5
 github.com/aws/aws-sdk-go-v2/service/accessanalyzer v1.59.2/go.mod h1:Y3mWj9QE5u3rMmfgUKq+znXwZ5aK4qn7jazu1X8cREA=
 github.com/aws/aws-sdk-go-v2/service/autoscaling v1.84.2 h1:bWBhO5oal+2FT0mEjhE5XvZudfXxGQqLPHWdkXmylLg=
 github.com/aws/aws-sdk-go-v2/service/autoscaling v1.84.2/go.mod h1:ndmeUM+DItQtksonKM6NcYLIMj6b/KhaNkUjv6tBkXw=
-github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.2 h1:GCVStbs1TcndSh6JtzkaG3WRfi/fB1eTx/c9mEseE28=
-github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.2/go.mod h1:/4JlFkj7R5MKilp05qK53ZvRQWUB3uoC7xM/soNYa6A=
+github.com/aws/aws-sdk-go-v2/service/cloudformation v1.90.0 h1:uN96W1drmIDPmMMxDqIAmQ1SU2jGKVQy8fq7uVPIHu0=
+github.com/aws/aws-sdk-go-v2/service/cloudformation v1.90.0/go.mod h1:/4JlFkj7R5MKilp05qK53ZvRQWUB3uoC7xM/soNYa6A=
 github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.67.2 h1:i1YZcMlnUszd5o/2TrBco4ozW/gAHGWVzP3BpfOfWR4=
 github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.67.2/go.mod h1:377prlYNri/4LOsIbIugCeaEtejTpf/cZHd6je/ex4M=
 github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.2 h1:J8xNmih6Hvwi3cgE2OCnilkweufEuDM82GSVgTDxdts=
