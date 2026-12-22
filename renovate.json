@@ -134,13 +134,14 @@
       ]
     },
     {
-      "description": "Group Kubernetes packages together",
+      "description": "Group Kubernetes packages together with helm.sh/helm/v4 (indirect, via trivy): helm compiles against a specific client-go, e.g. k8s.io v0.38.0 needs a helm release with 'DeleteWithResult' support (helm/helm#33108), so both must move in one PR",
       "groupName": "k8s",
       "matchPackageNames": [
         "k8s.io/api",
         "k8s.io/apimachinery",
         "k8s.io/client-go",
-        "k8s.io/kubectl"
+        "k8s.io/kubectl",
+        "helm.sh/helm/v4"
       ]
     },
     {
