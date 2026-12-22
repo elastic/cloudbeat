@@ -24,6 +24,12 @@
   "postUpdateOptions": [
     "gomodTidy"
   ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 4am on the first day of the month"
+    ]
+  },
   "separateMajorMinor": true,
   "internalChecksFilter": "strict",
   "prConcurrentLimit": 50,
@@ -374,6 +380,16 @@
       ],
       "automerge": true,
       "minimumReleaseAge": "2 days"
+    },
+    {
+      "description": "Auto-merge the monthly lock file maintenance (tests/poetry.lock and security-policies/poetry.lock) once CI passes. Renovate cannot apply minimumReleaseAge to a lock refresh. The 'Test Sync CIS Rule Templates' check installs the security-policies dependencies the same way sync-rule-templates.yml does and runs the generator, so a bad refresh fails on the PR and not after merge",
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "addLabels": [
+        "renovate-auto-approve"
+      ],
+      "automerge": true
     },
     {
       "description": "elastic/beats git-refs updates have no release timestamp, so minimumReleaseAge with internalChecksFilter strict would hold them back forever. Must stay after the 'Auto-merge minor, patch, digest, and pin updates' rule, which would otherwise re-apply minimumReleaseAge",
