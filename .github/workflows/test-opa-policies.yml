@@ -20,6 +20,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Get diff of the security-policies Python setup
+        uses: technote-space/get-diff-action@f27caffdd0fb9b13f4fc191c016bb4e0632844af # v6
+        with:
+          PATTERNS: |
+            security-policies/poetry.lock
+            security-policies/pyproject.toml
+            security-policies/dev/**
+
       - name: Hermit Environment
         uses: ./.github/actions/hermit
         with:
@@ -43,3 +51,13 @@ jobs:
 
       - name: Lint Rego
         run: regal lint --format github bundle
+
+      - name: Generate rule templates
+        if: env.GIT_DIFF
+        env:
+          OUT_DIR: ${{ runner.temp }}/csp_rule_template
+        run: |
+          poetry run python dev/generate_rule_templates.py --out "${OUT_DIR}/"
+          count="$(find "${OUT_DIR}" -type f -name '*.json' | wc -l)"
+          echo "Generated ${count} rule templates"
+          test "${count}" -gt 0
