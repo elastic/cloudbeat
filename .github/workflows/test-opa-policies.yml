@@ -20,6 +20,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # Only the rule template generator step below needs this.
+      - name: Get diff of the security-policies Python setup
+        uses: technote-space/get-diff-action@f27caffdd0fb9b13f4fc191c016bb4e0632844af # v6
+        with:
+          PATTERNS: |
+            security-policies/poetry.lock
+            security-policies/pyproject.toml
+            security-policies/dev/**
+
       - name: Hermit Environment
         uses: ./.github/actions/hermit
         with:
@@ -43,3 +52,17 @@ jobs:
 
       - name: Lint Rego
         run: regal lint --format github bundle
+
+      # sync-rule-templates.yml runs this generator after a merge to main, with a token that can write to
+      # elastic/integrations. Run it here, into a temporary directory and without a token, when the Python
+      # dependencies or the generator change (for example the monthly Renovate lock file refresh), so a bad
+      # change fails on the PR. Note that this job uses the Hermit Python, and sync-rule-templates.yml uses setup-python.
+      - name: Generate rule templates
+        if: env.GIT_DIFF
+        env:
+          OUT_DIR: ${{ runner.temp }}/csp_rule_template
+        run: |
+          poetry run python dev/generate_rule_templates.py --out "${OUT_DIR}/"
+          count="$(find "${OUT_DIR}" -type f -name '*.json' | wc -l)"
+          echo "Generated ${count} rule templates"
+          test "${count}" -gt 0

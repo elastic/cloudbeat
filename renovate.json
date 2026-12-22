@@ -382,7 +382,7 @@
       "minimumReleaseAge": "2 days"
     },
     {
-      "description": "Auto-merge the monthly lock file maintenance (tests/poetry.lock and security-policies/poetry.lock) once CI passes. Renovate cannot apply minimumReleaseAge to a lock refresh. The 'Test Sync CIS Rule Templates' check installs the security-policies dependencies the same way sync-rule-templates.yml does and runs the generator, so a bad refresh fails on the PR and not after merge",
+      "description": "Auto-merge the monthly lock file maintenance (tests/poetry.lock and security-policies/poetry.lock) once CI passes. Renovate cannot apply minimumReleaseAge to a lock refresh. The 'Test Rego Policies' job runs the rule template generator (the one sync-rule-templates.yml runs after merge) when security-policies/poetry.lock changes, so a bad refresh fails on the PR and not after merge",
       "matchUpdateTypes": [
         "lockFileMaintenance"
       ],
