@@ -27,7 +27,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.16
 	github.com/aws/aws-sdk-go-v2/service/accessanalyzer v1.59.2
 	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.84.2
-	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.89.2
+	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.90.0
 	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.67.2
 	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.2
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.0
