@@ -19,6 +19,8 @@ package awslib
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -79,6 +81,32 @@ func InitializeAWSConfigCloudConnectors(ctx context.Context, cfg config.AwsConfi
 	}
 
 	return nil, errors.New("unable to initialize AWS config for Cloud Connectors: no authentication method available")
+}
+
+// LogCloudConnectorsAssumeRole logs, before the role chain is built, which roles cloudbeat is about to assume.
+func LogCloudConnectorsAssumeRole(log *clog.Logger, cfg config.AwsConfig) {
+	authMethod := "none"
+	switch {
+	case os.Getenv(identityfederation.AWSIRSATokenFileEnvVar) != "":
+		authMethod = "irsa"
+	case os.Getenv(identityfederation.AWSIDTokenFileEnvVar) != "":
+		authMethod = "oidc"
+	}
+
+	log.With(
+		"cloud_connectors.auth_method", authMethod,
+		"cloud_connectors.global_role_arn", cfg.CloudConnectorsConfig.GlobalRoleARN,
+		"cloud_connectors.remote_role_arn", cfg.Cred.RoleArn,
+		"cloud_connectors.resource_id", cfg.CloudConnectorsConfig.ResourceID,
+		"cloud_connectors.external_id_fingerprint", externalIDFingerprint(identityfederation.AWSFormatExternalID(cfg.CloudConnectorsConfig.ResourceID, cfg.Cred.ExternalID)),
+		"cloud_connectors.session_duration", cfg.Cred.AssumeRoleDuration.String(),
+	).Info("cloud connectors: assuming AWS roles")
+}
+
+// externalIDFingerprint returns the first 8 hex characters of the SHA-256 of the external ID.
+func externalIDFingerprint(externalID string) string {
+	sum := sha256.Sum256([]byte(externalID))
+	return hex.EncodeToString(sum[:])[:8]
 }
 
 // NewAWSConfigIRSAChain creates an AWS config using IRSA (IAM Roles for Service Accounts) with role chaining.
