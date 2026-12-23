@@ -35,6 +35,10 @@ func NewAccountSlots(n int) AccountSlots {
 }
 
 // AccountFetchersFactory makes the fetchers of one account.
+//
+// The account fetcher calls it in every cycle, after the account gets a slot, and drops the fetchers when they
+// finish. The time it takes is time that the account holds its slot, so it must be cheap: work that is needed
+// once for an account (for example resolving its regions) belongs before the factory, not in it.
 type AccountFetchersFactory func(ctx context.Context) []AssetFetcher
 
 type accountFetcher struct {

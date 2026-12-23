@@ -267,6 +267,74 @@ func TestAssetInventory_DoesNotStartACycleWhileOneIsRunning(t *testing.T) {
 	})
 }
 
+// TestAssetInventory_DoesNotStartACycleWhenAFetcherNeverReturns shows what the asset inventory does when a fetcher
+// never returns. A fetcher has no duration limit, so its cycle never finishes: no other cycle starts, and each
+// period logs a warning. The assets of the other fetchers are still published, and Run still returns when its
+// context is done.
+func TestAssetInventory_DoesNotStartACycleWhenAFetcherNeverReturns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := func() time.Time { return time.Date(2024, 1, 1, 1, 1, 1, 0, time.Local) }
+
+		var published atomic.Int64
+		publisher := NewMockAssetPublisher(t)
+		publisher.EXPECT().PublishAll(mock.Anything).Run(func(events []beat.Event) {
+			published.Add(int64(len(events)))
+		}).Maybe()
+
+		// This fetcher does not return when its context is done, as a call without a timeout does not.
+		// The test lets it return at the end, so that no goroutine is left when the test finishes.
+		var stuckCycles atomic.Int64
+		letReturn := make(chan struct{})
+		stuck := NewMockAssetFetcher(t)
+		stuck.EXPECT().Fetch(mock.Anything, mock.Anything).Run(func(_ context.Context, _ chan<- AssetEvent) {
+			stuckCycles.Add(1)
+			<-letReturn
+		})
+
+		var healthyCycles atomic.Int64
+		healthy := NewMockAssetFetcher(t)
+		healthy.EXPECT().Fetch(mock.Anything, mock.Anything).Run(func(_ context.Context, assetChannel chan<- AssetEvent) {
+			healthyCycles.Add(1)
+			assetChannel <- NewAssetEvent(AssetClassificationAwsEc2Instance, "id", "name")
+		})
+
+		logger, logs := testhelper.NewObserverLogger(t)
+		inventory := AssetInventory{
+			logger:              logger,
+			fetchers:            []AssetFetcher{stuck, healthy},
+			publisher:           publisher,
+			bufferFlushInterval: 10 * time.Second,
+			bufferMaxSize:       1,
+			period:              time.Minute,
+			assetCh:             make(chan AssetEvent),
+			now:                 now,
+			namespace:           "default",
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			inventory.Run(ctx)
+		}()
+
+		// The period ends 3 times and the fetcher has not returned.
+		time.Sleep(3*time.Minute + 30*time.Second)
+		synctest.Wait()
+		assert.EqualValues(t, 1, stuckCycles.Load(), "a cycle must not start while a fetcher of the first cycle is running")
+		assert.EqualValues(t, 1, healthyCycles.Load(), "a cycle must not start while a fetcher of the first cycle is running")
+		assert.EqualValues(t, 1, published.Load(), "the asset of the fetcher that returned must be published")
+		assert.Equal(t, 3, logs.FilterMessageSnippet("not starting a new cycle").Len(), "each period must log a warning")
+
+		// Run returns when its context is done. It does not wait for the fetcher.
+		cancel()
+		<-stopped
+
+		close(letReturn)
+		synctest.Wait()
+	})
+}
+
 func TestAssetInventory_RunAllFetchersOnce(t *testing.T) {
 	now := func() time.Time { return time.Date(2024, 1, 1, 1, 1, 1, 0, time.Local) }
 	publisher := NewMockAssetPublisher(t)

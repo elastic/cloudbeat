@@ -149,7 +149,11 @@ func (s *strategy) initOrgFetchers(ctx context.Context, session *awsSession, sta
 			continue
 		}
 		assumedRoleConfig.Region = awslib.BaseRegion(assumedRoleConfig.Region, regions.Included)
-		// The regions of the account are resolved here, once. Its fetchers are made each time the account is fetched.
+		// The regions of the account are resolved here, once. Its fetchers are made each time the account is
+		// fetched, while the account holds a slot, so making them must stay cheap. Today the providers only make
+		// their clients, with one exception: when no regions are configured, they ask the region selector for
+		// the enabled regions. That is one DescribeRegions call for the account in a cycle, because the selector
+		// caches the answer for the credentials of the account.
 		fetchers = append(fetchers, inventory.NewAccountFetcher(s.logger, identity.Account, accountSlots,
 			func(ctx context.Context) []inventory.AssetFetcher {
 				return s.awsFetchersFactory()(ctx, s.logger, &identity, assumedRoleConfig, statusHandler, regions)

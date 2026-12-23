@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -96,9 +97,17 @@ func TestInitOrgFetchers_AssumeRoleARNs(t *testing.T) {
 	}
 }
 
-// TestInitOrgFetchers_FetchesAFewAccountsAtTheSameTime runs the fetchers of an organization as the asset inventory
-// does, with the fetchers and providers that cloudbeat runs. The calls to AWS fail (see fakeOrgAWSConfig), so the
-// test does not check the assets: it checks that each account is fetched once and how many are fetched together.
+// fetcherFunc is an asset fetcher made from a function.
+type fetcherFunc func(ctx context.Context, assetChannel chan<- inventory.AssetEvent)
+
+func (f fetcherFunc) Fetch(ctx context.Context, assetChannel chan<- inventory.AssetEvent) {
+	f(ctx, assetChannel)
+}
+
+// TestInitOrgFetchers_FetchesAFewAccountsAtTheSameTime starts the account fetchers of an organization together, as
+// the asset inventory does. The fetchers of each account are fakes that run until the test lets them finish, so
+// the test does not depend on the AWS providers. It checks how many accounts are fetched at the same time, and
+// that the fetchers of an account are made once, when the account is fetched.
 func TestInitOrgFetchers_FetchesAFewAccountsAtTheSameTime(t *testing.T) {
 	const (
 		accounts           = 50
@@ -110,65 +119,81 @@ func TestInitOrgFetchers_FetchesAFewAccountsAtTheSameTime(t *testing.T) {
 		accountIDs = append(accountIDs, fmt.Sprintf("%012d", i+1))
 	}
 
-	logger, logs := testhelper.NewObserverLogger(t)
-	var roleARNs []string
-	session := &awsSession{
-		config:   fakeOrgAWSConfig("aws", accountIDs, &roleARNs),
-		identity: &cloud.Identity{Account: accountIDs[0], Partition: "aws"},
-	}
-	s := &strategy{
-		logger: logger,
-		cfg: &config.Config{CloudConfig: config.CloudConfig{
-			Aws:                   config.AwsConfig{AccountType: config.OrganizationAccount},
-			MaxConcurrentAccounts: accountConcurrency,
-		}},
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			mu         sync.Mutex
+			made       = make(map[string]int) // the times that the fetchers of each account were made
+			running    int                    // the accounts that are being fetched
+			maxRunning int
+		)
+		finish := make(chan struct{})
 
-	fetchers, err := s.initOrgFetchers(t.Context(), session, statushandler.NOOP{})
-	require.NoError(t, err)
-	require.Len(t, fetchers, accounts, "one fetcher for each account")
+		var roleARNs []string
+		session := &awsSession{
+			config:   fakeOrgAWSConfig("aws", accountIDs, &roleARNs),
+			identity: &cloud.Identity{Account: accountIDs[0], Partition: "aws"},
+		}
+		s := &strategy{
+			logger: testhelper.NewLogger(t),
+			cfg: &config.Config{CloudConfig: config.CloudConfig{
+				Aws:                   config.AwsConfig{AccountType: config.OrganizationAccount},
+				MaxConcurrentAccounts: accountConcurrency,
+			}},
+			newAWSFetchers: func(_ context.Context, _ *clog.Logger, identity *cloud.Identity, _ awssdk.Config, _ statushandler.StatusHandlerAPI, _ awslib.ResolvedRegions) []inventory.AssetFetcher {
+				mu.Lock()
+				made[identity.Account]++
+				mu.Unlock()
+				return []inventory.AssetFetcher{fetcherFunc(func(context.Context, chan<- inventory.AssetEvent) {
+					mu.Lock()
+					running++
+					maxRunning = max(maxRunning, running)
+					mu.Unlock()
 
-	// Start all the fetchers together, as the asset inventory does.
-	assetCh := make(chan inventory.AssetEvent)
-	var wg sync.WaitGroup
-	for _, fetcher := range fetchers {
-		wg.Go(func() {
-			fetcher.Fetch(t.Context(), assetCh)
-		})
-	}
-	go func() {
+					<-finish
+
+					mu.Lock()
+					running--
+					mu.Unlock()
+				})}
+			},
+		}
+
+		fetchers, err := s.initOrgFetchers(t.Context(), session, statushandler.NOOP{})
+		require.NoError(t, err)
+		require.Len(t, fetchers, accounts, "one fetcher for each account")
+		assert.Empty(t, made, "the fetchers of an account must not be made before the account is fetched")
+
+		// Start all the fetchers together, as the asset inventory does.
+		var wg sync.WaitGroup
+		for _, fetcher := range fetchers {
+			wg.Go(func() {
+				fetcher.Fetch(t.Context(), make(chan inventory.AssetEvent))
+			})
+		}
+
+		for finished := 0; finished < accounts; {
+			// All the goroutines are blocked: the accounts with a slot on finish, the others on the slots.
+			synctest.Wait()
+			withSlot := min(accountConcurrency, accounts-finished)
+			mu.Lock()
+			assert.Equal(t, withSlot, running, "accounts being fetched after %d finished", finished)
+			assert.Len(t, made, finished+withSlot, "accounts with fetchers made after %d finished", finished)
+			mu.Unlock()
+
+			for range withSlot {
+				finish <- struct{}{}
+			}
+			finished += withSlot
+		}
 		wg.Wait()
-		close(assetCh)
-	}()
-	for range assetCh {
-		// Read the assets until all the fetchers finish.
-	}
 
-	var inFlight, maxInFlight int
-	started := make(map[string]int)
-	finished := make(map[string]int)
-	for _, entry := range logs.All() {
-		message, isAccount := strings.CutPrefix(entry.Message, "Fetching account ")
-		if !isAccount {
-			continue
+		wantOnce := make(map[string]int, accounts)
+		for _, id := range accountIDs {
+			wantOnce[id] = 1
 		}
-		if account, _, isFinished := strings.Cut(message, " - Finished"); isFinished {
-			finished[account]++
-			inFlight--
-			continue
-		}
-		started[message]++
-		inFlight++
-		maxInFlight = max(maxInFlight, inFlight)
-	}
-
-	wantOnce := make(map[string]int, accounts)
-	for _, id := range accountIDs {
-		wantOnce[id] = 1
-	}
-	assert.Equal(t, wantOnce, started, "every account is fetched once")
-	assert.Equal(t, wantOnce, finished, "the fetch of every account finishes")
-	assert.LessOrEqual(t, maxInFlight, accountConcurrency, "accounts fetched at the same time")
+		assert.Equal(t, wantOnce, made, "the fetchers of every account are made once")
+		assert.Equal(t, accountConcurrency, maxRunning, "accounts fetched at the same time")
+	})
 }
 
 type fakeInputKey struct{}
