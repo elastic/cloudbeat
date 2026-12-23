@@ -76,11 +76,11 @@ func TestGetGcpClientConfig(t *testing.T) {
 			want: []*GcpFactoryConfig{
 				{
 					Parent:     testParentProjectId,
-					ClientOpts: []option.ClientOption{option.WithCredentialsFile(saFilePath)}, //nolint:staticcheck
+					ClientOpts: []option.ClientOption{option.WithAuthCredentialsFile(option.ServiceAccount, saFilePath)},
 				},
 				{
 					Parent:     testParentOrgId,
-					ClientOpts: []option.ClientOption{option.WithCredentialsFile(saFilePath)}, //nolint:staticcheck
+					ClientOpts: []option.ClientOption{option.WithAuthCredentialsFile(option.ServiceAccount, saFilePath)},
 				},
 			},
 			wantErr: false,
@@ -129,11 +129,11 @@ func TestGetGcpClientConfig(t *testing.T) {
 			want: []*GcpFactoryConfig{
 				{
 					Parent:     testParentProjectId,
-					ClientOpts: []option.ClientOption{option.WithCredentialsJSON([]byte(saCredentialsJSON))}, //nolint:staticcheck
+					ClientOpts: []option.ClientOption{option.WithAuthCredentialsJSON(option.ServiceAccount, []byte(saCredentialsJSON))},
 				},
 				{
 					Parent:     testParentOrgId,
-					ClientOpts: []option.ClientOption{option.WithCredentialsJSON([]byte(saCredentialsJSON))}, //nolint:staticcheck
+					ClientOpts: []option.ClientOption{option.WithAuthCredentialsJSON(option.ServiceAccount, []byte(saCredentialsJSON))},
 				},
 			},
 			wantErr: false,
@@ -185,15 +185,15 @@ func TestGetGcpClientConfig(t *testing.T) {
 				{
 					Parent: testParentProjectId,
 					ClientOpts: []option.ClientOption{
-						option.WithCredentialsFile(saFilePath),                //nolint:staticcheck
-						option.WithCredentialsJSON([]byte(saCredentialsJSON)), //nolint:staticcheck
+						option.WithAuthCredentialsFile(option.ServiceAccount, saFilePath),
+						option.WithAuthCredentialsJSON(option.ServiceAccount, []byte(saCredentialsJSON)),
 					},
 				},
 				{
 					Parent: testParentOrgId,
 					ClientOpts: []option.ClientOption{
-						option.WithCredentialsFile(saFilePath),                //nolint:staticcheck
-						option.WithCredentialsJSON([]byte(saCredentialsJSON)), //nolint:staticcheck
+						option.WithAuthCredentialsFile(option.ServiceAccount, saFilePath),
+						option.WithAuthCredentialsJSON(option.ServiceAccount, []byte(saCredentialsJSON)),
 					},
 				},
 			},
@@ -332,4 +332,25 @@ func mockGoogleAuthProvider(err error) *MockGoogleAuthProviderAPI {
 		on.Return(nil, err)
 	}
 	return googleProviderAPI
+}
+
+func TestCredentialsType(t *testing.T) {
+	tests := []struct {
+		name string
+		json string
+		want option.CredentialsType
+	}{
+		{"service account", `{"type":"service_account"}`, option.ServiceAccount},
+		{"external account", `{"type":"external_account"}`, option.ExternalAccount},
+		{"authorized user", `{"type":"authorized_user"}`, option.AuthorizedUser},
+		{"impersonated service account", `{"type":"impersonated_service_account"}`, option.ImpersonatedServiceAccount},
+		{"missing type falls back to service account", `{}`, option.ServiceAccount},
+		{"unknown type falls back to service account", `{"type":"something_else"}`, option.ServiceAccount},
+		{"invalid json falls back to service account", `not json`, option.ServiceAccount},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, credentialsType([]byte(tt.json)))
+		})
+	}
 }
