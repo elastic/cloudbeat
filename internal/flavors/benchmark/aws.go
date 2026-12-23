@@ -91,6 +91,7 @@ func (a *AWS) getIdentity(ctx context.Context, cfg *config.Config, log *clog.Log
 	var err error
 
 	if cfg.CloudConfig.Aws.CloudConnectors {
+		awslib.LogCloudConnectorsAssumeRole(log, cfg.CloudConfig.Aws)
 		awsConfig, err = awslib.InitializeAWSConfigCloudConnectors(ctx, cfg.CloudConfig.Aws)
 	} else {
 		awsConfig, err = awslib.InitializeAWSConfig(cfg.CloudConfig.Aws.Cred, log.Logger)

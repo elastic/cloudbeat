@@ -292,6 +292,7 @@ func (a *AWSOrg) cloudbeatRootRoleARN(callerIdentity sts.GetCallerIdentityOutput
 func (a *AWSOrg) getInitialAWSConfig(ctx context.Context, cfg *config.Config, log *clog.Logger) (*awssdk.Config, error) {
 	if cfg.CloudConfig.Aws.CloudConnectors {
 		// [Cloud Connectors] On cloud connectors this ends up assuming the customer remote role (using role chaining)
+		awslib.LogCloudConnectorsAssumeRole(log, cfg.CloudConfig.Aws)
 		return awslib.InitializeAWSConfigCloudConnectors(ctx, cfg.CloudConfig.Aws)
 	}
 
