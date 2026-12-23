@@ -18,6 +18,7 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/elastic/beats/v7/x-pack/libbeat/common/identityfederation"
 
 	"github.com/elastic/cloudbeat/internal/config"
+	"github.com/elastic/cloudbeat/internal/infra/clog"
 )
 
 type AzureAuthProvider struct{}
@@ -66,10 +68,20 @@ func (a *AzureAuthProvider) FindCertificateCredential(tenantID string, clientID 
 	return azidentity.NewClientCertificateCredential(tenantID, clientID, certs, key, options)
 }
 
-// FindClientAssertionCredentials creates an Azure credential using the JWT identity token
-// at the path specified by the CLOUD_CONNECTORS_ID_TOKEN_FILE environment variable.
-// The JWT file is re-read on each token refresh via the shared beats azure package.
+// wiiEntraAudience is the audience Microsoft Entra requires in the token of a federated identity credential.
+const wiiEntraAudience = "api://AzureADTokenExchange"
+
+// FindClientAssertionCredentials creates an Azure credential that authenticates with a JWT as the client assertion.
+// The agentless controller selects the source of the JWT through the environment:
+//   - Workload Identity (WORKLOAD_IDENTITY_ISSUER_URL): the JWT comes from the Elastic workload identity issuer.
+//   - Otherwise it is read from the file at CLOUD_CONNECTORS_ID_TOKEN_FILE, on each token refresh.
+//
+// Workload Identity is checked first, the same order the AWS flow uses.
 func (a *AzureAuthProvider) FindClientAssertionCredentials(tenantID string, clientID string, options *azidentity.ClientAssertionCredentialOptions) (*azidentity.ClientAssertionCredential, error) {
+	if issuerURL := os.Getenv(identityfederation.WIIIssuerURLEnvVar); issuerURL != "" {
+		return newWIIClientAssertionCredential(issuerURL, tenantID, clientID, options)
+	}
+
 	jwtFilePath := os.Getenv(config.CloudConnectorsJWTPathEnvVar)
 	if jwtFilePath == "" {
 		return nil, fmt.Errorf("environment variable %s is required for client assertion credentials", config.CloudConnectorsJWTPathEnvVar)
@@ -81,4 +93,37 @@ func (a *AzureAuthProvider) FindClientAssertionCredentials(tenantID string, clie
 		JWTFilePath: jwtFilePath,
 		Options:     options,
 	})
+}
+
+// newWIIClientAssertionCredential creates an Azure credential whose client assertion is a token from
+// the Elastic workload identity issuer. The token is fetched over mTLS with the client certificate the
+// agentless controller mounts, and again on each Entra token refresh once it is close to expiry.
+// The customer's managed identity trusts the issuer of the organization through a federated identity
+// credential, and binds the token subject to one deployment or project.
+func newWIIClientAssertionCredential(issuerURL string, tenantID string, clientID string, options *azidentity.ClientAssertionCredentialOptions) (*azidentity.ClientAssertionCredential, error) {
+	certFile := os.Getenv(identityfederation.WIISSLCertFileEnvVar)
+	keyFile := os.Getenv(identityfederation.WIISSLKeyFileEnvVar)
+	if certFile == "" || keyFile == "" {
+		return nil, fmt.Errorf(
+			"%s and %s must be set when %s is configured",
+			identityfederation.WIISSLCertFileEnvVar,
+			identityfederation.WIISSLKeyFileEnvVar,
+			identityfederation.WIIIssuerURLEnvVar,
+		)
+	}
+
+	tokenSource, err := identityfederation.NewWIITokenSource(issuerURL, certFile, keyFile, wiiEntraAudience, clog.NewLogger("azure").Logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure the workload identity token source: %w", err)
+	}
+
+	getAssertion := func(_ context.Context) (string, error) {
+		token, err := tokenSource.GetIdentityToken()
+		if err != nil {
+			return "", err
+		}
+		return string(token), nil
+	}
+
+	return azidentity.NewClientAssertionCredential(tenantID, clientID, getAssertion, options)
 }
