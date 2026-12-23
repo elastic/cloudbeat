@@ -29,6 +29,7 @@ jobs:
         uses: ./.github/actions/hermit
         with:
           init-tools: 'true'
+          save-cache: 'true'
 
   check-asset-inventory-supported-version:
     needs: [ init-hermit ]
