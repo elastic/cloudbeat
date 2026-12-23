@@ -85,18 +85,27 @@ func (p *ConfigProvider) getCustomCredentials(ctx context.Context, cfg config.Gc
 
 	var opts []option.ClientOption
 	if cfg.CredentialsFilePath != "" {
-		if err := validateJSONFromFile(cfg.CredentialsFilePath); err != nil {
+		b, err := readJSONFile(cfg.CredentialsFilePath)
+		if err != nil {
 			return nil, err
 		}
 		log.Infof("Appending credentials file path to gcp client options: %s", cfg.CredentialsFilePath)
+<<<<<<< HEAD
 		opts = append(opts, option.WithCredentialsFile(cfg.CredentialsFilePath)) //nolint:staticcheck
+=======
+		opts = append(opts, option.WithAuthCredentialsFile(credentialsType(b), cfg.CredentialsFilePath))
+>>>>>>> c001d38 (fix(gcp): use the credentials type declared in the credentials JSON (#10540))
 	}
 	if cfg.CredentialsJSON != "" {
 		if !json.Valid([]byte(cfg.CredentialsJSON)) {
 			return nil, ErrInvalidCredentialsJSON
 		}
 		log.Info("Appending credentials JSON to client options")
+<<<<<<< HEAD
 		opts = append(opts, option.WithCredentialsJSON([]byte(cfg.CredentialsJSON))) //nolint:staticcheck
+=======
+		opts = append(opts, option.WithAuthCredentialsJSON(credentialsType([]byte(cfg.CredentialsJSON)), []byte(cfg.CredentialsJSON)))
+>>>>>>> c001d38 (fix(gcp): use the credentials type declared in the credentials JSON (#10540))
 	}
 
 	return p.getGcpFactoryConfig(ctx, cfg, opts)
@@ -115,21 +124,43 @@ func (p *ConfigProvider) getProjectId(ctx context.Context, cfg config.GcpConfig)
 	return "", ErrProjectNotFound
 }
 
-func validateJSONFromFile(filePath string) error {
+// readJSONFile reads filePath and makes sure it holds valid JSON.
+func readJSONFile(filePath string) ([]byte, error) {
 	if _, err := os.Stat(filePath); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("file %q cannot be found", filePath)
+		return nil, fmt.Errorf("file %q cannot be found", filePath)
 	}
 
 	b, err := os.ReadFile(filePath)
 	if err != nil {
-		return fmt.Errorf("the file %q cannot be read", filePath)
+		return nil, fmt.Errorf("the file %q cannot be read", filePath)
 	}
 
 	if !json.Valid(b) {
-		return fmt.Errorf("the file %q does not contain valid JSON", filePath)
+		return nil, fmt.Errorf("the file %q does not contain valid JSON", filePath)
 	}
 
-	return nil
+	return b, nil
+}
+
+// credentialsType returns the credentials type declared in the JSON "type" field.
+// google.golang.org/api (>= v0.318.0) rejects credentials whose type differs from the
+// one passed to option.WithAuthCredentials*, so it must follow the file: users can
+// provide service_account, external_account (workload identity federation), etc.
+// Falls back to service_account when the type is missing or not recognised, which
+// keeps the previous behaviour.
+func credentialsType(b []byte) option.CredentialsType {
+	var c struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return option.ServiceAccount
+	}
+	switch t := option.CredentialsType(c.Type); t {
+	case option.ServiceAccount, option.AuthorizedUser, option.ImpersonatedServiceAccount, option.ExternalAccount:
+		return t
+	default:
+		return option.ServiceAccount
+	}
 }
 
 func getGcpConfigParentValue(ctx context.Context, provider ConfigProvider, cfg config.GcpConfig) (string, error) {

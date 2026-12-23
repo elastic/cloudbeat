@@ -333,3 +333,41 @@ func mockGoogleAuthProvider(err error) *MockGoogleAuthProviderAPI {
 	}
 	return googleProviderAPI
 }
+<<<<<<< HEAD
+=======
+
+func mockGoogleAuthProviderWithCloudConnectors(err error) *MockGoogleAuthProviderAPI {
+	googleProviderAPI := &MockGoogleAuthProviderAPI{}
+	on := googleProviderAPI.EXPECT().FindIdentityFederationCredentials(mock.Anything, mock.Anything, mock.Anything)
+	if err == nil {
+		on.Return(
+			[]option.ClientOption{option.WithTokenSource(nil)},
+			nil,
+		)
+	} else {
+		on.Return(nil, err)
+	}
+	return googleProviderAPI
+}
+
+func TestCredentialsType(t *testing.T) {
+	tests := []struct {
+		name string
+		json string
+		want option.CredentialsType
+	}{
+		{"service account", `{"type":"service_account"}`, option.ServiceAccount},
+		{"external account", `{"type":"external_account"}`, option.ExternalAccount},
+		{"authorized user", `{"type":"authorized_user"}`, option.AuthorizedUser},
+		{"impersonated service account", `{"type":"impersonated_service_account"}`, option.ImpersonatedServiceAccount},
+		{"missing type falls back to service account", `{}`, option.ServiceAccount},
+		{"unknown type falls back to service account", `{"type":"something_else"}`, option.ServiceAccount},
+		{"invalid json falls back to service account", `not json`, option.ServiceAccount},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, credentialsType([]byte(tt.json)))
+		})
+	}
+}
+>>>>>>> c001d38 (fix(gcp): use the credentials type declared in the credentials JSON (#10540))
