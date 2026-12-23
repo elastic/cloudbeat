@@ -90,22 +90,14 @@ func (p *ConfigProvider) getCustomCredentials(ctx context.Context, cfg config.Gc
 			return nil, err
 		}
 		log.Infof("Appending credentials file path to gcp client options: %s", cfg.CredentialsFilePath)
-<<<<<<< HEAD
-		opts = append(opts, option.WithCredentialsFile(cfg.CredentialsFilePath)) //nolint:staticcheck
-=======
 		opts = append(opts, option.WithAuthCredentialsFile(credentialsType(b), cfg.CredentialsFilePath))
->>>>>>> c001d38 (fix(gcp): use the credentials type declared in the credentials JSON (#10540))
 	}
 	if cfg.CredentialsJSON != "" {
 		if !json.Valid([]byte(cfg.CredentialsJSON)) {
 			return nil, ErrInvalidCredentialsJSON
 		}
 		log.Info("Appending credentials JSON to client options")
-<<<<<<< HEAD
-		opts = append(opts, option.WithCredentialsJSON([]byte(cfg.CredentialsJSON))) //nolint:staticcheck
-=======
 		opts = append(opts, option.WithAuthCredentialsJSON(credentialsType([]byte(cfg.CredentialsJSON)), []byte(cfg.CredentialsJSON)))
->>>>>>> c001d38 (fix(gcp): use the credentials type declared in the credentials JSON (#10540))
 	}
 
 	return p.getGcpFactoryConfig(ctx, cfg, opts)
