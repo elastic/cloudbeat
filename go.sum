@@ -268,8 +268,8 @@ github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2 h1:jO7hvXoAXf6woah01UPuZLRGGokz
 github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2/go.mod h1:zS8vAaB0Krd3q9F6Rx4q7IQD62w3vc/FBLK++tjXaSM=
 github.com/aws/aws-sdk-go-v2/service/s3control v1.84.2 h1:J7/1FxcONtDJSkcYNbhuZA68M1Seh9bty4GUuk367DE=
 github.com/aws/aws-sdk-go-v2/service/s3control v1.84.2/go.mod h1:pSd+f5hcgVaUOWP1CkMIndzhXhLW3Xdj/yBfu5EfxzE=
-github.com/aws/aws-sdk-go-v2/service/securityhub v1.91.1 h1:r8gXYqL/caDMPTW2K2iGkfU1VsmHVpsJl/IFuV7s01Q=
-github.com/aws/aws-sdk-go-v2/service/securityhub v1.91.1/go.mod h1:CjDcDOMmCB4Ee9CsS7I3KM/dtg0q8EkgSid+pjwfRmQ=
+github.com/aws/aws-sdk-go-v2/service/securityhub v1.92.0 h1:AoF0y1ZAPBwzMaUs37Lv2MvTEN8LpUN39jBQ6j6iBYQ=
+github.com/aws/aws-sdk-go-v2/service/securityhub v1.92.0/go.mod h1:CjDcDOMmCB4Ee9CsS7I3KM/dtg0q8EkgSid+pjwfRmQ=
 github.com/aws/aws-sdk-go-v2/service/signin v1.16.2 h1:MG3WCNKQcQtY36lc/gNTcqjzRcMoa/7y65X2BRaXF6Q=
 github.com/aws/aws-sdk-go-v2/service/signin v1.16.2/go.mod h1:3CUixXnp9Szg2HSciAwUloTEc1Pj/1F8AgEFuEddAOA=
 github.com/aws/aws-sdk-go-v2/service/sns v1.50.2 h1:5/WYcPHaWgBBYct7+pS3zjguOzHq/HUV1tUAEcNrbsI=
