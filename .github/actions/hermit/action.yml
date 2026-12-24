@@ -15,6 +15,14 @@ inputs:
     description: "Free disk space"
     required: false
     default: "true"
+  save-cache:
+    description: >-
+      Save the hermit/poetry/pre-commit cache once the tools are installed. Only the job that fully
+      initializes the tools (init-hermit in ci.yml) should set this. A cache key is immutable and the
+      first writer wins, so any other job saving it (possibly with a partial toolset) would poison
+      the entry restored by every later job. Requires init-tools "true".
+    required: false
+    default: "false"
   go-build-cache:
     description: >-
       Name of the Go build cache to restore and save (for example "test" or "build").
@@ -53,8 +61,10 @@ runs:
         python_pkg="$(basename "$(ls ./bin/.python3-*.pkg | head -n1)" .pkg)"
         echo "python=${python_pkg#.}" >> "$GITHUB_OUTPUT"
 
+    # Restore only. The entry is saved by the "Save tools cache" step below, after the tools are installed,
+    # and only when save-cache is set (single writer), instead of by an automatic post-job save from any job.
     - id: cache-tools
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: |
           ~/.cache/hermit/pkg
@@ -134,6 +144,17 @@ runs:
       name: Install pre-commit repos
       shell: bash
       run: pre-commit || true
+    - name: Save tools cache
+      if: ${{ inputs.save-cache == 'true' && inputs.init-tools == 'true' && steps.cache-tools.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          ~/.cache/hermit/pkg
+          ./.hermit
+          ~/.cache/pypoetry
+          ~/.cache/pre-commit
+        key: ci-hermit-env-${{ runner.os }}-${{ steps.hermit-hash.outputs.python }}-${{ steps.hermit-hash.outputs.hash }}
+
     - name: Download go dependencies
       shell: bash
       run: go mod download
