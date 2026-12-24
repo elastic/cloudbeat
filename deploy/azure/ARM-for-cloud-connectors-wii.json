@@ -148,6 +148,13 @@
             "type": "string",
             "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('userAssignedIdentityName')), '2024-11-30').clientId]"
         },
+        "SubscriptionId": {
+            "type": "string",
+            "metadata": {
+                "description": "The subscription where the identity has the Monitoring Reader role. Integrations that ask for a Subscription ID, such as azure_metrics, can read only this subscription."
+            },
+            "value": "[subscription().subscriptionId]"
+        },
         "ElasticCloudConnectorId": {
             "type": "string",
             "value": "[variables('elasticCloudConnectorId')]"
