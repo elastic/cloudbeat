@@ -404,7 +404,9 @@ jobs:
           message: |
             ${{ env.ALLURE_SUMMARY }}
 
-      - if: ${{ success() }}
+      # success() only looks at the previous steps of this job (which runs with always()), not at the jobs in `needs`.
+      # Keep the images when any CI job failed, so that "Rerun Flaky Workflows" (gh run rerun --failed) can still download them.
+      - if: ${{ success() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
         name: Cleanup docker image artifacts
         uses: geekyeggo/delete-artifact@176a747ab7e287e3ff4787bf8a148716375ca118  # v6.0.0
         with:
