@@ -21,34 +21,34 @@ require (
 	github.com/aquasecurity/go-dep-parser v0.0.0-20240606050805-1de9a375c629
 	github.com/aquasecurity/trivy v0.77.0
 	github.com/aquasecurity/trivy-db v0.0.0-20261221094922-1d10bfc91358
-	github.com/aws/aws-sdk-go-v2 v1.51.1
-	github.com/aws/aws-sdk-go-v2/config v1.34.2
-	github.com/aws/aws-sdk-go-v2/credentials v1.22.2
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.16
-	github.com/aws/aws-sdk-go-v2/service/accessanalyzer v1.59.2
-	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.84.2
-	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.90.0
-	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.67.2
-	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.2
-	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.0
-	github.com/aws/aws-sdk-go-v2/service/configservice v1.78.2
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.356.1
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.2
-	github.com/aws/aws-sdk-go-v2/service/eks v1.108.2
-	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.44.2
-	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.68.2
-	github.com/aws/aws-sdk-go-v2/service/iam v1.72.2
-	github.com/aws/aws-sdk-go-v2/service/kms v1.65.2
-	github.com/aws/aws-sdk-go-v2/service/lambda v1.122.1
-	github.com/aws/aws-sdk-go-v2/service/organizations v1.66.2
-	github.com/aws/aws-sdk-go-v2/service/rds v1.139.1
-	github.com/aws/aws-sdk-go-v2/service/route53 v1.76.1
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2
-	github.com/aws/aws-sdk-go-v2/service/s3control v1.84.2
-	github.com/aws/aws-sdk-go-v2/service/securityhub v1.91.1
-	github.com/aws/aws-sdk-go-v2/service/sns v1.50.2
-	github.com/aws/aws-sdk-go-v2/service/sts v1.57.2
-	github.com/aws/smithy-go v1.31.2
+	github.com/aws/aws-sdk-go-v2 v1.51.2
+	github.com/aws/aws-sdk-go-v2/config v1.34.3
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.3
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17
+	github.com/aws/aws-sdk-go-v2/service/accessanalyzer v1.59.3
+	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.84.3
+	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.90.1
+	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.67.3
+	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.3
+	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.1
+	github.com/aws/aws-sdk-go-v2/service/configservice v1.78.3
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.357.0
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.3
+	github.com/aws/aws-sdk-go-v2/service/eks v1.108.3
+	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.44.3
+	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.68.3
+	github.com/aws/aws-sdk-go-v2/service/iam v1.72.3
+	github.com/aws/aws-sdk-go-v2/service/kms v1.66.0
+	github.com/aws/aws-sdk-go-v2/service/lambda v1.122.2
+	github.com/aws/aws-sdk-go-v2/service/organizations v1.66.3
+	github.com/aws/aws-sdk-go-v2/service/rds v1.139.2
+	github.com/aws/aws-sdk-go-v2/service/route53 v1.76.2
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.3
+	github.com/aws/aws-sdk-go-v2/service/s3control v1.84.3
+	github.com/aws/aws-sdk-go-v2/service/securityhub v1.92.1
+	github.com/aws/aws-sdk-go-v2/service/sns v1.50.3
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
+	github.com/aws/smithy-go v1.32.0
 	github.com/dgraph-io/ristretto/v2 v2.4.2
 	github.com/djherbis/times v1.6.0
 	github.com/elastic/beats/v7 v7.0.0-alpha2.0.20261224095337-ab58bbdce1c3
@@ -169,21 +169,21 @@ require (
 	github.com/aquasecurity/trivy-java-db v0.0.0-20261009082446-537388b619db // indirect
 	github.com/armon/go-radix v1.0.0 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect
-	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19 // indirect
-	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ebs v1.45.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.31 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.20 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.13.19 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.19 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.16.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sqs v1.55.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.41.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.2 // indirect
+	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.2 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.20 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.20 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.20 // indirect
+	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ebs v1.45.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.32 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.21 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.13.20 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.20 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sqs v1.55.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.3 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bgentry/go-netrc v0.0.0-20140422174119-9fd32a8b3d3d // indirect
 	github.com/bitfield/gotestdox v0.2.3 // indirect
