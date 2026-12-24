@@ -34,6 +34,22 @@ test_process_args_list_when_value_contain_delimiters if {
 	result == expected_result
 }
 
+test_process_args_contains_single_dash_flag if {
+	result := process_args with input as process_input(["-singleDashFlag"], " ")
+	result["--config"] == "/etc/kubernetes/kubelet/kubelet-config.json"
+	result["-singleDashFlag"] == ""
+}
+
+test_process_args_contains_single_dash_flag_with_value if {
+	result := process_args with input as process_input(["-singleDashFlag", "value"], " ")
+	result["-singleDashFlag"] == "value"
+}
+
+test_process_args_keeps_negative_number_value if {
+	result := process_args with input as process_input(["--limit", "-1"], " ")
+	result["--limit"] == "-1"
+}
+
 process_input(extra_elements, delimiter) := test_data.process_input("kube-api", process_cmdLine_input(delimiter, extra_elements))
 
 process_cmdLine_input(delimiter, extra_elements) := result if {
