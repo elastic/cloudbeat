@@ -19,8 +19,8 @@ package fetchers
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/elastic/beats/v7/pkg/autodiscover/kubernetes"
@@ -88,7 +88,9 @@ type KubeFetcher struct {
 	resourceCh  chan fetching.ResourceInfo
 	watchers    []kubernetes.Watcher
 	k8sProvider k8s.Interface
-	watcherLock *sync.Once
+	// pending holds the resources whose watcher is not set up yet. It is retried
+	// on every Fetch until all of them are set up.
+	pending []requiredResource
 }
 
 type KubeApiFetcherConfig struct {
@@ -101,8 +103,8 @@ func NewKubeFetcher(log *clog.Logger, ch chan fetching.ResourceInfo, provider k8
 	return &KubeFetcher{
 		log:         log,
 		resourceCh:  ch,
-		watcherLock: &sync.Once{},
 		watchers:    make([]kubernetes.Watcher, 0),
+		pending:     vanillaClusterResources,
 		k8sProvider: provider,
 	}
 }
@@ -134,33 +136,39 @@ func (f *KubeFetcher) initWatcher(client k8s.Interface, r requiredResource) erro
 	return nil
 }
 
+// initWatchers sets up the watchers of the pending resources. A failure to set up
+// the watcher of one resource does not prevent the others from being set up, and
+// the failed resources stay pending so they are retried on the next call.
 func (f *KubeFetcher) initWatchers() error {
 	f.log.Info("init k8s watchers")
-	f.watchers = make([]kubernetes.Watcher, 0)
 
-	for _, r := range vanillaClusterResources {
-		err := f.initWatcher(f.k8sProvider, r)
-		if err != nil {
-			return err
+	var errs []error
+	var failed []requiredResource
+	for _, r := range f.pending {
+		if err := f.initWatcher(f.k8sProvider, r); err != nil {
+			failed = append(failed, r)
+			errs = append(errs, fmt.Errorf("resource %T: %w", r.resource, err))
 		}
 	}
+	f.pending = failed
 
 	f.log.Info("Kubernetes Watchers initiated")
 
-	return nil
+	return errors.Join(errs...)
 }
 
 func (f *KubeFetcher) Fetch(_ context.Context, cycleMetadata cycle.Metadata) error {
 	f.log.Debug("Starting KubeFetcher.Fetch")
 
-	var err error
-	f.watcherLock.Do(func() {
-		err = f.initWatchers()
-	})
-	if err != nil {
-		// Reset watcherLock if the watchers could not be initiated.
-		f.watcherLock = &sync.Once{}
-		return fmt.Errorf("could not initate Kubernetes watchers: %w", err)
+	if len(f.pending) > 0 {
+		if err := f.initWatchers(); err != nil {
+			// Report the failure to the caller only when no watcher is running at all.
+			// Otherwise the working watchers still produce data for this cycle.
+			if len(f.watchers) == 0 {
+				return fmt.Errorf("could not initate Kubernetes watchers: %w", err)
+			}
+			f.log.Errorf("could not initiate some Kubernetes watchers, will retry: %v", err)
+		}
 	}
 
 	getKubeData(f.log, f.watchers, f.resourceCh, cycleMetadata)
