@@ -17,7 +17,7 @@ finding(rule_violation) := result if {
 		{
 			"serviceAccounts": [
 				{
-					"serviceAccountName": object.get(pod.spec, "serviceAccountName", null),
+					"serviceAccountName": object.get(pod.spec, "serviceAccountName", object.get(pod.spec, "serviceAccount", null)),
 					"automountServiceAccountToken": object.get(pod.spec, "automountServiceAccountToken", null),
 				} |
 					pod := data_adapter.pod
