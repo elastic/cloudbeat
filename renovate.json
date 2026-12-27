@@ -140,12 +140,16 @@
       ]
     },
     {
-      "description": "Group Kubernetes packages together with helm.sh/helm/v4 (indirect, via trivy): helm compiles against a specific client-go, e.g. k8s.io v0.38.0 needs a helm release with 'DeleteWithResult' support (helm/helm#33108), so both must move in one PR",
+      "description": "Group Kubernetes packages together with helm.sh/helm/v4 (indirect, via trivy): helm compiles against a specific client-go, e.g. k8s.io v0.38.0 needs a helm release with 'DeleteWithResult' support (helm/helm#33108), so they must move in one PR. All k8s.io modules versioned in lockstep (apiextensions-apiserver, apiserver, cli-runtime, component-base) belong here too: left in go-deps, their 0.38 bump pulls api/apimachinery/client-go to 0.38 through go get and breaks the build",
       "groupName": "k8s",
       "matchPackageNames": [
         "k8s.io/api",
+        "k8s.io/apiextensions-apiserver",
         "k8s.io/apimachinery",
+        "k8s.io/apiserver",
+        "k8s.io/cli-runtime",
         "k8s.io/client-go",
+        "k8s.io/component-base",
         "k8s.io/kubectl",
         "helm.sh/helm/v4"
       ]
@@ -491,8 +495,12 @@
         "!github.com/aws/aws-sdk-go-v2/**",
         "!github.com/Azure/azure-sdk-for-go/**",
         "!k8s.io/api",
+        "!k8s.io/apiextensions-apiserver",
         "!k8s.io/apimachinery",
+        "!k8s.io/apiserver",
+        "!k8s.io/cli-runtime",
         "!k8s.io/client-go",
+        "!k8s.io/component-base",
         "!k8s.io/kubectl",
         "!sigs.k8s.io/**",
         "!golang.org/x/**",
