@@ -20,9 +20,10 @@ jobs:
 
       - name: Run script and set matrix
         id: set-matrix
-        # This script will generate the matrix of agents and packages
-        # starting from the version 8.19 and up to the latest version.
-        run: python ./.ci/scripts/get_versions.py --after 8.19
+        # Generates the matrix of agents and packages: the latest agent of every
+        # release branch listed in renovate.json (baseBranchPatterns), plus any newer
+        # released agent minor that has no branch yet (covers main).
+        run: python ./.ci/scripts/get_versions.py --renovate-file renovate.json
 
   test-agents:
     name: Agent Compatibility Test
@@ -80,9 +81,4 @@ jobs:
           USE_K8S: "false"
         shell: bash
         run: |
-          testmarker="cspm"
-          # Azure manual credentials are not supported in 8.11
-          if [[ "${{ matrix.agent-version }}" == *"8.11"* ]]; then
-            testmarker="cspm and not azure"
-          fi
-          poetry run pytest -k "$testmarker" --alluredir=./allure/results/ --clean-alluredir --maxfail=2
+          poetry run pytest -k "cspm" --alluredir=./allure/results/ --clean-alluredir --maxfail=2
