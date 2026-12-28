@@ -32,7 +32,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.3
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.1
 	github.com/aws/aws-sdk-go-v2/service/configservice v1.78.3
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.357.0
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.0
 	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.3
 	github.com/aws/aws-sdk-go-v2/service/eks v1.108.3
 	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.44.3
