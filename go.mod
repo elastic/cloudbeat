@@ -56,7 +56,7 @@ require (
 	github.com/elastic/go-ucfg v0.9.3
 	github.com/go-logr/zapr v1.3.0
 	github.com/go-viper/mapstructure/v2 v2.6.0
-	github.com/gocarina/gocsv v0.0.0-20261212214654-b282c2f0144e
+	github.com/gocarina/gocsv v1.0.2
 	github.com/gofrs/uuid v4.4.0+incompatible
 	github.com/google/go-containerregistry v0.22.1
 	github.com/google/uuid v1.6.0
