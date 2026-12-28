@@ -210,6 +210,8 @@ func (p *Provider) ListProjectsAncestorsPolicies(ctx context.Context, out chan<-
 	}
 }
 
+// ListProjectAssets emits every project, even when it has no assets of the requested types.
+// Callers rely on empty lists to produce failed findings (e.g. CIS GCP 2.2 and 2.13), so do not skip empty projects.
 func (p *Provider) ListProjectAssets(ctx context.Context, assetTypes []string, out chan<- *ProjectAssets) {
 	defer close(out)
 
