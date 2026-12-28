@@ -116,7 +116,12 @@ The connector ID, and thus the identity name, is derived from the subscription, 
 organization, the environment, and the subject. A second deployment of the same link into the same resource group reuses the identity and the role
 assignment, also when the portal gives the deployment a new name.
 
-The outputs `TenantId`, `ClientId`, and `ElasticCloudConnectorId` go into the Kibana cloud connector.
+The first outputs are in the order of the Kibana fields. `TenantId` and `ClientId` go into the Kibana cloud connector.
+`SubscriptionId` goes into the Subscription ID field of integrations that ask for one, such as `azure_metrics`. It is
+the subscription selected in the portal form, the only one where the identity has the role. The other outputs are for
+checks and cleanup: `ElasticCloudConnectorId` is the suffix of the identity name (`ElasticCloudIdentity-<ID>`),
+`Issuer` and `Subject` show the trusted Elastic resource, and `RoleAssignmentId` is the role assignment to delete by
+hand.
 
 To test a change to the template, run [`test-arm-wii.sh`](./test-arm-wii.sh) with `az` logged in as Owner of a test
 subscription. It deploys the template from a URL with the query string, checks the outputs, the role assignment, and

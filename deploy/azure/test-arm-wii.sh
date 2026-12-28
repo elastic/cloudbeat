@@ -61,6 +61,7 @@ deploy_ok() { # name query expected-issuer expected-subject
     expect_eq "$1 Subject" "$(jq -r .subject.value <<<"$out")" "$4"
     [[ -n "$(jq -r ".clientId.value // empty" <<<"$out")" ]] || fail "$1: ClientId output is empty"
     [[ -n "$(jq -r ".tenantId.value // empty" <<<"$out")" ]] || fail "$1: TenantId output is empty"
+    expect_eq "$1 SubscriptionId" "$(jq -r .subscriptionId.value <<<"$out")" "$subscription"
     echo "$1: Issuer=$(jq -r .issuer.value <<<"$out") Subject=$(jq -r .subject.value <<<"$out")"
     last_connector_id=$(jq -r .elasticCloudConnectorId.value <<<"$out")
     last_role_assignment_id=$(jq -r .roleAssignmentId.value <<<"$out")
