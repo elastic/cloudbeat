@@ -1,9 +1,10 @@
 name: K8s Agent Flaky Runner
 
 # TEMPORARY experiment, do not merge.
-# Runs only the flaky `pre_merge_agent` k8s job many times in parallel, on the current
-# Elasticsearch/Kibana stack and on a newer one, so the failure rate of each can be compared and
-# every failed run uploads cluster diagnostics (see .ci/scripts/k8s-diagnostics.sh).
+# Runs only the flaky `pre_merge_agent` k8s job many times in parallel, on the standard runner and on
+# a bigger one (repo variable K8S_BIG_RUNNER, the standard runner when unset), so the failure rate and
+# the host load of each can be compared. Every run samples host load (.ci/scripts/k8s-load-sampler.sh)
+# and every failed run uploads cluster diagnostics (.ci/scripts/k8s-diagnostics.sh).
 # It runs on pull requests that touch these files, because workflow_dispatch needs the file on main.
 
 on:
@@ -12,6 +13,8 @@ on:
       - .github/workflows/k8s-agent-flaky-runner.yml
       - .github/actions/k8s-ci/**
       - .ci/scripts/k8s-diagnostics.sh
+      - .ci/scripts/k8s-load-sampler.sh
+      - .ci/scripts/k8s-live-logs.sh
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref }}
@@ -64,21 +67,19 @@ jobs:
 
   k8s-agent:
     needs: [ init-hermit, docker-images ]
-    name: pre_merge_agent stack=${{ matrix.stack }} run=${{ matrix.run }}
-    runs-on: ubuntu-22.04
+    name: pre_merge_agent runner=${{ matrix.size }} run=${{ matrix.run }}
+    runs-on: ${{ matrix.size == 'big' && (vars.K8S_BIG_RUNNER || 'ubuntu-22.04') || 'ubuntu-22.04' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # `default` keeps the ELK_VERSION of the branch (CLOUDBEAT_VERSION in bin/hermit.hcl).
-        # Any other value replaces CLOUDBEAT_VERSION, so the stack becomes <value>-SNAPSHOT.
-        stack: [default, "9.5.9"]
+        size: [std, big]
         run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6  # v2.0.0
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be  # v1.3.1
         with:
-          preinstalled-runtimes: false
+          tool-cache: false
           android: true
           dotnet: true
           haskell: true
@@ -89,19 +90,13 @@ jobs:
       - name: Check out the repo
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - name: Override the stack version
-        if: ${{ matrix.stack != 'default' }}
-        env:
-          STACK: ${{ matrix.stack }}
-        run: |
-          sed -E -i "s/CLOUDBEAT_VERSION\": \".*\"/CLOUDBEAT_VERSION\": \"${STACK}\"/" bin/hermit.hcl
-          grep CLOUDBEAT_VERSION bin/hermit.hcl
-
       - name: Hermit Environment
         uses: ./.github/actions/hermit
 
-      - name: Show the stack under test
-        run: echo "ELK_VERSION=$ELK_VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Show the runner and stack under test
+        env:
+          RUNNER_NAME: ${{ runner.name }}
+        run: echo "runner=$RUNNER_NAME nproc=$(nproc) mem=$(free -m | awk '/^Mem:/ {print $2}')MB ELK_VERSION=$ELK_VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Get docker images
         uses: ./.github/actions/docker-images
@@ -116,7 +111,7 @@ jobs:
           test-target: pre_merge_agent
           values-file: tests/test_environments/values/ci-sa-agent.yml
           docker-images-folder: '/tmp/.docker-images'
-          artifact-suffix: -${{ matrix.stack }}-${{ matrix.run }}
+          artifact-suffix: -${{ matrix.size }}-${{ matrix.run }}
 
       - name: Record the result
         if: ${{ always() }}
@@ -125,17 +120,21 @@ jobs:
         run: |
           mkdir -p result
           echo "$RESULT" > result/status
+          # Peak and mean of the 1-minute load average and of the CPU/IO pressure during the tests.
+          awk -F'\t' 'NR>1 {n++; s+=$2; if ($2>m) m=$2; if ($4>c) c=$4; if ($5>i) i=$5; p=$7}
+            END {if (n) printf "load_mean=%.1f load_max=%.1f cpu_psi_max=%.1f io_psi_max=%.1f nproc=%s\n", s/n, m, c, i, p}' \
+            /tmp/k8s-diagnostics/load/samples.tsv > result/load || true
 
       - name: Upload the result
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: result-${{ matrix.stack }}-${{ matrix.run }}
-          path: result/status
+          name: result-${{ matrix.size }}-${{ matrix.run }}
+          path: result/
 
   summary:
     needs: [ k8s-agent ]
-    name: Failure rate per stack
+    name: Failure rate and load per runner size
     if: ${{ always() }}
     runs-on: ubuntu-22.04
     steps:
@@ -148,11 +147,20 @@ jobs:
       - name: Summarize
         run: |
           {
-            echo "| stack | runs | failed |"
+            echo "| runner | runs | failed |"
             echo "|---|---|---|"
-            for stack in default 9.5.9; do
-              total=$(ls -d results/result-"$stack"-* 2>/dev/null | wc -l)
-              failed=$(grep -L '^success$' results/result-"$stack"-*/status 2>/dev/null | wc -l)
-              echo "| $stack | $total | $failed |"
+            for size in std big; do
+              total=$(ls -d results/result-"$size"-* 2>/dev/null | wc -l)
+              failed=$(grep -L '^success$' results/result-"$size"-*/status 2>/dev/null | wc -l)
+              echo "| $size | $total | $failed |"
             done
+            echo
+            echo "Load per job (passed first, then failed):"
+            echo '```'
+            for size in std big; do
+              for d in results/result-"$size"-*; do
+                echo "$size $(basename "$d") $(cat "$d/status") $(cat "$d/load" 2>/dev/null)"
+              done
+            done | sort -k3,3 -r
+            echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"

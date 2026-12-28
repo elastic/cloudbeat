@@ -64,6 +64,12 @@ runs:
         mkdir -p /tmp/k8s-diagnostics/live
         setsid nohup ./.ci/scripts/k8s-live-logs.sh /tmp/k8s-diagnostics/live kube-system kind-${{ inputs.kind-config }} >/dev/null 2>&1 &
 
+    - name: Start host load sampler
+      shell: bash
+      run: |
+        mkdir -p /tmp/k8s-diagnostics/load
+        setsid nohup ./.ci/scripts/k8s-load-sampler.sh /tmp/k8s-diagnostics/load 5 >/dev/null 2>&1 &
+
     - name: Run Tests
       id: run_tests
       shell: bash
@@ -88,5 +94,14 @@ runs:
       with:
         name: k8s-diagnostics-${{ inputs.test-target }}-${{ inputs.kind-config }}${{ inputs.artifact-suffix }}
         path: /tmp/k8s-diagnostics/
+        retention-days: 14
+        overwrite: true
+
+    - name: Upload host load samples
+      if: ${{ success() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: k8s-load-${{ inputs.test-target }}-${{ inputs.kind-config }}${{ inputs.artifact-suffix }}
+        path: /tmp/k8s-diagnostics/load/
         retention-days: 14
         overwrite: true
