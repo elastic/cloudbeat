@@ -74,7 +74,7 @@ runs:
     - name: Collect k8s diagnostics
       if: ${{ failure() }}
       shell: bash
-      run: ./.ci/scripts/k8s-diagnostics.sh /tmp/k8s-diagnostics kube-system kind-${{ inputs.kind-config }}
+      run: ./.ci/scripts/k8s-diagnostics.sh /tmp/k8s-diagnostics kube-system ${{ inputs.kind-config }}
 
     - name: Upload k8s diagnostics
       if: ${{ failure() }}
