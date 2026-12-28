@@ -20,6 +20,10 @@ inputs:
     description: 'Docker build cache folder'
     required: false
     default: '/tmp/.docker-images'
+  artifact-suffix:
+    description: 'Optional suffix for the uploaded artifact names, needed when the same target runs several times in one workflow run'
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -63,6 +67,20 @@ runs:
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
-        name: allure-results-ci-k8s-${{ inputs.test-target }}-${{ inputs.kind-config }}
+        name: allure-results-ci-k8s-${{ inputs.test-target }}-${{ inputs.kind-config }}${{ inputs.artifact-suffix }}
         path: tests/allure/results/
+        overwrite: true
+
+    - name: Collect k8s diagnostics
+      if: ${{ failure() }}
+      shell: bash
+      run: ./.ci/scripts/k8s-diagnostics.sh /tmp/k8s-diagnostics kube-system kind-${{ inputs.kind-config }}
+
+    - name: Upload k8s diagnostics
+      if: ${{ failure() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: k8s-diagnostics-${{ inputs.test-target }}-${{ inputs.kind-config }}${{ inputs.artifact-suffix }}
+        path: /tmp/k8s-diagnostics/
+        retention-days: 14
         overwrite: true

@@ -1,0 +1,158 @@
+name: K8s Agent Flaky Runner
+
+# TEMPORARY experiment, do not merge.
+# Runs only the flaky `pre_merge_agent` k8s job many times in parallel, on the current
+# Elasticsearch/Kibana stack and on a newer one, so the failure rate of each can be compared and
+# every failed run uploads cluster diagnostics (see .ci/scripts/k8s-diagnostics.sh).
+# It runs on pull requests that touch these files, because workflow_dispatch needs the file on main.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/k8s-agent-flaky-runner.yml
+      - .github/actions/k8s-ci/**
+      - .ci/scripts/k8s-diagnostics.sh
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  init-hermit:
+    name: Init Hermit Tools
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Hermit Environment
+        uses: ./.github/actions/hermit
+        with:
+          init-tools: 'true'
+
+  docker-images:
+    needs: [ init-hermit ]
+    name: Build docker images
+    # Same OS as the elastic-agent docker image base, as in ci.yml.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - name: Free Disk Space (Ubuntu)
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be  # v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - name: Check out the repo
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Hermit Environment
+        uses: ./.github/actions/hermit
+
+      - name: Build docker images
+        uses: ./.github/actions/docker-images
+        with:
+          build-docker-images: 'true'
+
+  k8s-agent:
+    needs: [ init-hermit, docker-images ]
+    name: pre_merge_agent stack=${{ matrix.stack }} run=${{ matrix.run }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # `default` keeps the ELK_VERSION of the branch (CLOUDBEAT_VERSION in bin/hermit.hcl).
+        # Any other value replaces CLOUDBEAT_VERSION, so the stack becomes <value>-SNAPSHOT.
+        stack: [default, "9.5.9"]
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - name: Free Disk Space (Ubuntu)
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6  # v2.0.0
+        with:
+          preinstalled-runtimes: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - name: Check out the repo
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Override the stack version
+        if: ${{ matrix.stack != 'default' }}
+        env:
+          STACK: ${{ matrix.stack }}
+        run: |
+          sed -E -i "s/CLOUDBEAT_VERSION\": \".*\"/CLOUDBEAT_VERSION\": \"${STACK}\"/" bin/hermit.hcl
+          grep CLOUDBEAT_VERSION bin/hermit.hcl
+
+      - name: Hermit Environment
+        uses: ./.github/actions/hermit
+
+      - name: Show the stack under test
+        run: echo "ELK_VERSION=$ELK_VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Get docker images
+        uses: ./.github/actions/docker-images
+        with:
+          build-docker-images: 'false'
+          docker-images-folder: '/tmp/.docker-images'
+
+      - name: Run k8s integration tests
+        uses: ./.github/actions/k8s-ci
+        with:
+          kind-config: kind-multi
+          test-target: pre_merge_agent
+          values-file: tests/test_environments/values/ci-sa-agent.yml
+          docker-images-folder: '/tmp/.docker-images'
+          artifact-suffix: -${{ matrix.stack }}-${{ matrix.run }}
+
+      - name: Record the result
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p result
+          echo "$RESULT" > result/status
+
+      - name: Upload the result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: result-${{ matrix.stack }}-${{ matrix.run }}
+          path: result/status
+
+  summary:
+    needs: [ k8s-agent ]
+    name: Failure rate per stack
+    if: ${{ always() }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download the results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: result-*
+          path: results
+
+      - name: Summarize
+        run: |
+          {
+            echo "| stack | runs | failed |"
+            echo "|---|---|---|"
+            for stack in default 9.5.9; do
+              total=$(ls -d results/result-"$stack"-* 2>/dev/null | wc -l)
+              failed=$(grep -L '^success$' results/result-"$stack"-*/status 2>/dev/null | wc -l)
+              echo "| $stack | $total | $failed |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
