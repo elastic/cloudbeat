@@ -58,6 +58,12 @@ runs:
       shell: bash
       run: just apply-k8s-test-objects
 
+    - name: Start live agent log collector
+      shell: bash
+      run: |
+        mkdir -p /tmp/k8s-diagnostics/live
+        setsid nohup ./.ci/scripts/k8s-live-logs.sh /tmp/k8s-diagnostics/live kube-system kind-${{ inputs.kind-config }} >/dev/null 2>&1 &
+
     - name: Run Tests
       id: run_tests
       shell: bash
