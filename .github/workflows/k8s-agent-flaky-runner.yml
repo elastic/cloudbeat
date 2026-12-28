@@ -1,9 +1,10 @@
 name: K8s Agent Flaky Runner
 
 # TEMPORARY experiment, do not merge.
-# Runs only the flaky `pre_merge_agent` k8s job many times in parallel, on the standard runner and on
-# a bigger one (repo variable K8S_BIG_RUNNER, the standard runner when unset), so the failure rate and
-# the host load of each can be compared. Every run samples host load (.ci/scripts/k8s-load-sampler.sh)
+# Runs only the flaky `pre_merge_agent` k8s job many times in parallel, with the agent container memory
+# limit of the branch (500Mi) and with a higher one, so the failure rate and the host load of each can
+# be compared. Failed runs show heavy disk reads by elastic-agent, which fits page-cache thrashing under
+# a too-low cgroup memory limit. Every run samples host load (.ci/scripts/k8s-load-sampler.sh)
 # and every failed run uploads cluster diagnostics (.ci/scripts/k8s-diagnostics.sh).
 # It runs on pull requests that touch these files, because workflow_dispatch needs the file on main.
 
@@ -67,12 +68,13 @@ jobs:
 
   k8s-agent:
     needs: [ init-hermit, docker-images ]
-    name: pre_merge_agent runner=${{ matrix.size }} run=${{ matrix.run }}
-    runs-on: ${{ matrix.size == 'big' && (vars.K8S_BIG_RUNNER || 'ubuntu-22.04') || 'ubuntu-22.04' }}
+    name: pre_merge_agent agent-mem=${{ matrix.size }} run=${{ matrix.run }}
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        # `std` keeps the branch's agent memory limit, `big` raises it.
         size: [std, big]
         run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
@@ -89,6 +91,12 @@ jobs:
 
       - name: Check out the repo
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Raise the agent memory limit
+        if: ${{ matrix.size == 'big' }}
+        run: |
+          sed -i 's/memory: 500Mi/memory: 2000Mi/' tests/test_environments/k8s-cloudbeat-tests/templates/standalone-agent.yml
+          git diff --stat
 
       - name: Hermit Environment
         uses: ./.github/actions/hermit
@@ -134,7 +142,7 @@ jobs:
 
   summary:
     needs: [ k8s-agent ]
-    name: Failure rate and load per runner size
+    name: Failure rate and load per agent memory limit
     if: ${{ always() }}
     runs-on: ubuntu-22.04
     steps:
@@ -147,7 +155,7 @@ jobs:
       - name: Summarize
         run: |
           {
-            echo "| runner | runs | failed |"
+            echo "| agent memory | runs | failed |"
             echo "|---|---|---|"
             for size in std big; do
               total=$(ls -d results/result-"$size"-* 2>/dev/null | wc -l)
