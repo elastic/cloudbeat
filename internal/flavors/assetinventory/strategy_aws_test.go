@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -90,10 +91,109 @@ func TestInitOrgFetchers_AssumeRoleARNs(t *testing.T) {
 
 			fetchers, err := s.initOrgFetchers(t.Context(), session, statushandler.NewMockStatusHandlerAPI(t))
 			require.NoError(t, err)
-			assert.NotEmpty(t, fetchers)
+			assert.Len(t, fetchers, 2, "one fetcher for each account")
 			assert.Equal(t, tt.wantRoleARNs, gotRoleARNs)
 		})
 	}
+}
+
+// fetcherFunc is an asset fetcher made from a function.
+type fetcherFunc func(ctx context.Context, assetChannel chan<- inventory.AssetEvent)
+
+func (f fetcherFunc) Fetch(ctx context.Context, assetChannel chan<- inventory.AssetEvent) {
+	f(ctx, assetChannel)
+}
+
+// TestInitOrgFetchers_FetchesAFewAccountsAtTheSameTime starts the account fetchers of an organization together, as
+// the asset inventory does. The fetchers of each account are fakes that run until the test lets them finish, so
+// the test does not depend on the AWS providers. It checks how many accounts are fetched at the same time, and
+// that the fetchers of an account are made once, when the account is fetched.
+func TestInitOrgFetchers_FetchesAFewAccountsAtTheSameTime(t *testing.T) {
+	const (
+		accounts           = 50
+		accountConcurrency = 4
+	)
+
+	accountIDs := make([]string, 0, accounts)
+	for i := range accounts {
+		accountIDs = append(accountIDs, fmt.Sprintf("%012d", i+1))
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			mu         sync.Mutex
+			made       = make(map[string]int) // the times that the fetchers of each account were made
+			running    int                    // the accounts that are being fetched
+			maxRunning int
+		)
+		finish := make(chan struct{})
+
+		var roleARNs []string
+		session := &awsSession{
+			config:   fakeOrgAWSConfig("aws", accountIDs, &roleARNs),
+			identity: &cloud.Identity{Account: accountIDs[0], Partition: "aws"},
+		}
+		s := &strategy{
+			logger: testhelper.NewLogger(t),
+			cfg: &config.Config{CloudConfig: config.CloudConfig{
+				Aws:                   config.AwsConfig{AccountType: config.OrganizationAccount},
+				MaxConcurrentAccounts: accountConcurrency,
+			}},
+			newAWSFetchers: func(_ context.Context, _ *clog.Logger, identity *cloud.Identity, _ awssdk.Config, _ statushandler.StatusHandlerAPI, _ awslib.ResolvedRegions) []inventory.AssetFetcher {
+				mu.Lock()
+				made[identity.Account]++
+				mu.Unlock()
+				return []inventory.AssetFetcher{fetcherFunc(func(context.Context, chan<- inventory.AssetEvent) {
+					mu.Lock()
+					running++
+					maxRunning = max(maxRunning, running)
+					mu.Unlock()
+
+					<-finish
+
+					mu.Lock()
+					running--
+					mu.Unlock()
+				})}
+			},
+		}
+
+		fetchers, err := s.initOrgFetchers(t.Context(), session, statushandler.NOOP{})
+		require.NoError(t, err)
+		require.Len(t, fetchers, accounts, "one fetcher for each account")
+		assert.Empty(t, made, "the fetchers of an account must not be made before the account is fetched")
+
+		// Start all the fetchers together, as the asset inventory does.
+		var wg sync.WaitGroup
+		for _, fetcher := range fetchers {
+			wg.Go(func() {
+				fetcher.Fetch(t.Context(), make(chan inventory.AssetEvent))
+			})
+		}
+
+		for finished := 0; finished < accounts; {
+			// All the goroutines are blocked: the accounts with a slot on finish, the others on the slots.
+			synctest.Wait()
+			withSlot := min(accountConcurrency, accounts-finished)
+			mu.Lock()
+			assert.Equal(t, withSlot, running, "accounts being fetched after %d finished", finished)
+			assert.Len(t, made, finished+withSlot, "accounts with fetchers made after %d finished", finished)
+			mu.Unlock()
+
+			for range withSlot {
+				finish <- struct{}{}
+			}
+			finished += withSlot
+		}
+		wg.Wait()
+
+		wantOnce := make(map[string]int, accounts)
+		for _, id := range accountIDs {
+			wantOnce[id] = 1
+		}
+		assert.Equal(t, wantOnce, made, "the fetchers of every account are made once")
+		assert.Equal(t, accountConcurrency, maxRunning, "accounts fetched at the same time")
+	})
 }
 
 type fakeInputKey struct{}
@@ -368,14 +468,27 @@ func (ot *orgRegionsTest) run(t *testing.T, statusHandler statushandler.StatusHa
 	runCycles(t.Context(), fetchers, cycles)
 }
 
-// callsByAccount returns the fetcher factory calls keyed by account.
-func (ot *orgRegionsTest) callsByAccount(t *testing.T) map[string]awsFetchersCall {
+// callsByAccount returns one fetcher factory call per account. The fetchers
+// of an account are built each time the account is fetched, so it checks that
+// each account has one call per cycle, all with the same config and regions.
+func (ot *orgRegionsTest) callsByAccount(t *testing.T, cycles int) map[string]awsFetchersCall {
 	t.Helper()
 	calls := map[string]awsFetchersCall{}
+	built := map[string]int{}
 	for _, call := range ot.calls {
-		_, dup := calls[call.identity.Account]
-		require.False(t, dup, "fetchers built twice for account %s", call.identity.Account)
-		calls[call.identity.Account] = call
+		id := call.identity.Account
+		built[id]++
+		first, seen := calls[id]
+		if !seen {
+			calls[id] = call
+			continue
+		}
+		assert.Equal(t, first.regions, call.regions, "account %s gets the same regions in every cycle", id)
+		assert.Equal(t, first.cfg.Region, call.cfg.Region, "account %s gets the same base region in every cycle", id)
+		assert.Same(t, first.cfg.Credentials, call.cfg.Credentials, "account %s gets the same config in every cycle", id)
+	}
+	for id, n := range built {
+		assert.Equal(t, cycles, n, "fetchers of account %s are built once per cycle", id)
 	}
 	return calls
 }
@@ -404,7 +517,7 @@ func TestInitOrgFetchers_ResolvesRegionsPerAccount(t *testing.T) {
 
 	ot.run(t, sh, 2)
 
-	calls := ot.callsByAccount(t)
+	calls := ot.callsByAccount(t, 2)
 	require.Len(t, calls, 2)
 	assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false}, calls["111"].regions)
 	assert.Equal(t, awslib.ResolvedRegions{Included: []string{"ap-east-1", "eu-west-1"}, Unverified: false}, calls["222"].regions)
@@ -426,7 +539,7 @@ func TestInitOrgFetchers_OneAccountWithoutUsableRegions(t *testing.T) {
 
 	ot.run(t, sh, 2)
 
-	calls := ot.callsByAccount(t)
+	calls := ot.callsByAccount(t, 2)
 	require.Len(t, calls, 1, "no fetchers for the account without usable regions")
 	assert.Equal(t, awslib.ResolvedRegions{Included: []string{"ap-east-1", "me-south-1"}, Unverified: false}, calls["222"].regions)
 	ot.requireLookedUpWithOwnConfig(t, calls["222"], 1)
@@ -471,7 +584,7 @@ func TestInitOrgFetchers_DeniedLookupInOneAccountIsUnverified(t *testing.T) {
 
 	ot.run(t, sh, 2)
 
-	calls := ot.callsByAccount(t)
+	calls := ot.callsByAccount(t, 2)
 	require.Len(t, calls, 2)
 	assert.Equal(t, awslib.ResolvedRegions{Included: []string{"ap-east-1", "eu-west-1"}, Unverified: true}, calls["111"].regions, "the list as typed")
 	assert.Equal(t, awslib.ResolvedRegions{Included: []string{"eu-west-1"}, Unverified: false}, calls["222"].regions)

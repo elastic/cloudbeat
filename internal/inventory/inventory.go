@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/elastic/beats/v7/libbeat/beat"
@@ -76,7 +77,19 @@ func NewAssetInventory(logger *clog.Logger, namespace string, fetchers []AssetFe
 }
 
 func (a *AssetInventory) Run(ctx context.Context) {
-	a.runAllFetchersOnce(ctx)
+	// cycleDone is closed when the cycle that is running ends. It is nil when no cycle is running.
+	var cycleDone chan struct{}
+	startCycle := func() {
+		done := make(chan struct{})
+		cycleDone = done
+		go func() {
+			defer close(done)
+			start := time.Now()
+			a.runAllFetchersOnce(ctx)
+			a.logger.Infof("Asset Inventory cycle finished after %s", time.Since(start))
+		}()
+	}
+	startCycle()
 
 	assetsBuffer := make([]AssetEvent, 0, a.bufferMaxSize)
 	flushTicker := time.NewTicker(a.bufferFlushInterval)
@@ -88,8 +101,17 @@ func (a *AssetInventory) Run(ctx context.Context) {
 			a.publish(assetsBuffer)
 			return
 
+		case <-cycleDone:
+			cycleDone = nil
+
 		case <-fetcherPeriod.C:
-			a.runAllFetchersOnce(ctx)
+			// Two cycles at the same time use twice the memory, so a cycle that takes longer than the period
+			// makes the next cycle wait for the next tick.
+			if cycleDone != nil {
+				a.logger.Warnf("Asset Inventory cycle is still running after %s, not starting a new cycle", a.period)
+				continue
+			}
+			startCycle()
 
 		case <-flushTicker.C:
 			if len(assetsBuffer) == 0 {
@@ -113,15 +135,19 @@ func (a *AssetInventory) Run(ctx context.Context) {
 	}
 }
 
-// runAllFetchersOnce runs every fetcher to collect assets to assetCh ONCE. It
-// should be called every cycle, once every `a.period`.
+// runAllFetchersOnce runs every fetcher to collect assets to assetCh ONCE and
+// returns when all of them finish. It should be called every cycle, once every
+// `a.period`. The fetchers send to assetCh, so the caller must not be the
+// goroutine that reads from it.
 func (a *AssetInventory) runAllFetchersOnce(ctx context.Context) {
 	a.logger.Debug("Running all fetchers once")
+	var wg sync.WaitGroup
 	for _, fetcher := range a.fetchers {
-		go func(fetcher AssetFetcher) {
+		wg.Go(func() {
 			fetcher.Fetch(ctx, a.assetCh)
-		}(fetcher)
+		})
 	}
+	wg.Wait()
 }
 
 func (a *AssetInventory) publish(assets []AssetEvent) {
