@@ -1,11 +1,10 @@
 name: K8s Agent Flaky Runner
 
 # TEMPORARY experiment, do not merge.
-# Runs only the flaky `pre_merge_agent` k8s job many times in parallel, with the agent container memory
-# limit of the branch (700Mi) and with a higher one, so the failure rate and the host load of each can
-# be compared. Failed runs show heavy disk reads by elastic-agent, which fits page-cache thrashing under
-# a too-low cgroup memory limit. Every run samples host load (.ci/scripts/k8s-load-sampler.sh)
-# and every failed run uploads cluster diagnostics (.ci/scripts/k8s-diagnostics.sh).
+# Runs only the flaky `pre_merge_agent` k8s job 10 times in parallel on this branch, which carries the
+# 1500Mi agent memory limit (sa-agent-pytest.yml), to check the failure rate is gone. Every run samples
+# host load (.ci/scripts/k8s-load-sampler.sh) and every failed run uploads cluster diagnostics
+# (.ci/scripts/k8s-diagnostics.sh).
 # It runs on pull requests that touch these files, because workflow_dispatch needs the file on main.
 
 on:
@@ -68,14 +67,12 @@ jobs:
 
   k8s-agent:
     needs: [ init-hermit, docker-images ]
-    name: pre_merge_agent agent-mem=${{ matrix.size }} run=${{ matrix.run }}
+    name: pre_merge_agent run=${{ matrix.run }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # `std` keeps the branch's agent memory limit (700Mi), `big` raises it to 2500Mi at runtime, `big` raises it.
-        size: [std, big]
         run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Free Disk Space (Ubuntu)
@@ -106,23 +103,6 @@ jobs:
           build-docker-images: 'false'
           docker-images-folder: '/tmp/.docker-images'
 
-      # The agent manifest is baked into the test image (tests/Dockerfile) built in an earlier job, so editing the
-      # file here has no effect. Patch the DaemonSet the test deploys instead; pytest redeploys it per test, so
-      # keep patching until the job ends.
-      - name: Raise the agent memory limit on the running DaemonSet
-        if: ${{ matrix.size == 'big' }}
-        run: |
-          mkdir -p /tmp/k8s-diagnostics
-          setsid nohup bash -c '
-            while true; do
-              limit=$(kubectl --context kind-kind-multi -n kube-system get ds elastic-agent -o jsonpath="{.spec.template.spec.containers[?(@.name==\"elastic-agent\")].resources.limits.memory}" 2>/dev/null)
-              if [ -n "$limit" ] && [ "$limit" != "2500Mi" ]; then
-                echo "$(date +%T) $limit -> 2500Mi"
-                kubectl --context kind-kind-multi -n kube-system set resources ds/elastic-agent -c elastic-agent --limits=memory=2500Mi
-              fi
-              sleep 2
-            done' >/tmp/k8s-diagnostics/memory-patch.log 2>&1 &
-
       - name: Run k8s integration tests
         uses: ./.github/actions/k8s-ci
         with:
@@ -130,7 +110,7 @@ jobs:
           test-target: pre_merge_agent
           values-file: tests/test_environments/values/ci-sa-agent.yml
           docker-images-folder: '/tmp/.docker-images'
-          artifact-suffix: -${{ matrix.size }}-${{ matrix.run }}
+          artifact-suffix: -${{ matrix.run }}
 
       - name: Record the result
         if: ${{ always() }}
@@ -148,12 +128,12 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: result-${{ matrix.size }}-${{ matrix.run }}
+          name: result-${{ matrix.run }}
           path: result/
 
   summary:
     needs: [ k8s-agent ]
-    name: Failure rate and load per agent memory limit
+    name: Failure rate and load
     if: ${{ always() }}
     runs-on: ubuntu-22.04
     steps:
@@ -166,20 +146,15 @@ jobs:
       - name: Summarize
         run: |
           {
-            echo "| agent memory | runs | failed |"
-            echo "|---|---|---|"
-            for size in std big; do
-              total=$(ls -d results/result-"$size"-* 2>/dev/null | wc -l)
-              failed=$(grep -L '^success$' results/result-"$size"-*/status 2>/dev/null | wc -l)
-              echo "| $size | $total | $failed |"
-            done
+            total=$(ls -d results/result-* 2>/dev/null | wc -l)
+            failed=$(grep -L '^success$' results/result-*/status 2>/dev/null | wc -l)
+            echo "| runs | failed |"
+            echo "|---|---|"
+            echo "| $total | $failed |"
             echo
-            echo "Load per job (passed first, then failed):"
             echo '```'
-            for size in std big; do
-              for d in results/result-"$size"-*; do
-                echo "$size $(basename "$d") $(cat "$d/status") $(cat "$d/load" 2>/dev/null)"
-              done
-            done | sort -k3,3 -r
+            for d in results/result-*; do
+              echo "$(basename "$d") $(cat "$d/status") $(cat "$d/load" 2>/dev/null)"
+            done | sort -k2,2 -r
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
