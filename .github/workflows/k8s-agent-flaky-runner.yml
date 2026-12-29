@@ -2,7 +2,7 @@ name: K8s Agent Flaky Runner
 
 # TEMPORARY experiment, do not merge.
 # Runs only the flaky `pre_merge_agent` k8s job many times in parallel, with the agent container memory
-# limit of the branch (500Mi) and with a higher one, so the failure rate and the host load of each can
+# limit of the branch (700Mi) and with a higher one, so the failure rate and the host load of each can
 # be compared. Failed runs show heavy disk reads by elastic-agent, which fits page-cache thrashing under
 # a too-low cgroup memory limit. Every run samples host load (.ci/scripts/k8s-load-sampler.sh)
 # and every failed run uploads cluster diagnostics (.ci/scripts/k8s-diagnostics.sh).
@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `std` keeps the branch's agent memory limit, `big` raises it.
+        # `std` keeps the branch's agent memory limits (700Mi/500Mi), `big` raises it.
         size: [std, big]
         run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
@@ -95,7 +95,9 @@ jobs:
       - name: Raise the agent memory limit
         if: ${{ matrix.size == 'big' }}
         run: |
-          sed -i 's/memory: 500Mi/memory: 2000Mi/' tests/test_environments/k8s-cloudbeat-tests/templates/standalone-agent.yml
+          # The pytest fixture deploys sa-agent-pytest.yml (700Mi); the helm chart template has its own agent (500Mi).
+          sed -i 's/memory: 700Mi/memory: 2500Mi/' tests/test_environments/sa-agent-pytest.yml
+          sed -i 's/memory: 500Mi/memory: 2500Mi/' tests/test_environments/k8s-cloudbeat-tests/templates/standalone-agent.yml
           git diff --stat
 
       - name: Hermit Environment
