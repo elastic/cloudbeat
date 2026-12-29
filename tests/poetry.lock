@@ -233,30 +233,30 @@ typing-extensions = {version = ">=4.2", markers = "python_version < \"3.13\""}
 
 [[package]]
 name = "allure-pytest"
-version = "2.16.2"
+version = "2.17.0"
 description = "Allure pytest integration"
 optional = false
 python-versions = "*"
 groups = ["main"]
 files = [
-    {file = "allure_pytest-2.16.2-py3-none-any.whl", hash = "sha256:b16790e2f3749ffb2d3737ba443ba2eede8efba5226978847358fe2fd3e31303"},
-    {file = "allure_pytest-2.16.2.tar.gz", hash = "sha256:19912ee41c298e080ea4dbffaa3a2cbbc9ca93da14a664056192fc4609ec8eed"},
+    {file = "allure_pytest-2.17.0-py3-none-any.whl", hash = "sha256:21c60aa2bc265c4408885bb5bb547dca40e281fb3966cfc47cf143d297c30889"},
+    {file = "allure_pytest-2.17.0.tar.gz", hash = "sha256:289e597f64047ee1491f6b9391819afa9286361cad9fb1d2abbe55d921fb7c35"},
 ]
 
 [package.dependencies]
-allure-python-commons = "2.16.2"
+allure-python-commons = "2.17.0"
 pytest = ">=4.5.0"
 
 [[package]]
 name = "allure-python-commons"
-version = "2.16.2"
+version = "2.17.0"
 description = "Contains the API for end users as well as helper functions and classes to build Allure adapters for Python test frameworks"
 optional = false
 python-versions = ">=3.6"
 groups = ["main"]
 files = [
-    {file = "allure_python_commons-2.16.2-py3-none-any.whl", hash = "sha256:0445f2745dfa8af70da1d3261cde2c83d44e7278c105f113ed050b61252f79bd"},
-    {file = "allure_python_commons-2.16.2.tar.gz", hash = "sha256:2df87131ae5cbd941e656a56261000189862ebcb71e4c4435879ee2a7c07daa1"},
+    {file = "allure_python_commons-2.17.0-py3-none-any.whl", hash = "sha256:d77e176436409aeb8d4f47cffbb548b83f12074e0ff93308874e928cfc05dcdf"},
+    {file = "allure_python_commons-2.17.0.tar.gz", hash = "sha256:7fbcace8308604133041caa43e4b18456a5d2aece9d765f86d19fb34a70c6efe"},
 ]
 
 [package.dependencies]
