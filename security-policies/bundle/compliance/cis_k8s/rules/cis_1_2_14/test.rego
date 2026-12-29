@@ -9,6 +9,11 @@ test_violation if {
 	eval_fail with input as rule_input("--disable-admission-plugins=ServiceAccount")
 	eval_fail with input as rule_input("--disable-admission-plugins=PodNodeSelector,ServiceAccount")
 	eval_fail with input as rule_input("--admission-control=NodeRestriction")
+	eval_fail with input as rule_input("--admission-control=")
+
+	# Test policy precedence even for flag combinations kube-apiserver rejects.
+	eval_fail with input as rule_inputs(["--admission-control=ServiceAccount", "--disable-admission-plugins=ServiceAccount"])
+	eval_fail with input as rule_inputs(["--admission-control=NodeRestriction", "--disable-admission-plugins=AlwaysDeny"])
 }
 
 test_pass if {
@@ -20,13 +25,16 @@ test_pass if {
 	eval_pass with input as rule_input("")
 	eval_pass with input as rule_input("--enable-admission-plugins=NodeRestriction,ServiceAccount")
 	eval_pass with input as rule_input("--admission-control=NodeRestriction,ServiceAccount")
+	eval_pass with input as rule_inputs(["--admission-control=ServiceAccount", "--disable-admission-plugins=AlwaysDeny"])
 }
 
 test_not_evaluated if {
 	not_eval with input as test_data.process_input("some_process", [])
 }
 
-rule_input(argument) := test_data.process_input("kube-apiserver", [argument])
+rule_input(argument) := rule_inputs([argument])
+
+rule_inputs(arguments) := test_data.process_input("kube-apiserver", arguments)
 
 eval_fail if {
 	test.assert_fail(finding) with data.benchmark_data_adapter as data_adapter

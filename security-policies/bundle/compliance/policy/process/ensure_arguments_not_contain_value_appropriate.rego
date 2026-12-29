@@ -25,6 +25,7 @@ rule_evaluation(entity, value) if {
 	not legacy_admission_control_omits(value)
 } else := false
 
+# kube-apiserver v1.37 still accepts --admission-control as an explicit list replacing the defaults.
 legacy_admission_control_omits(value) if {
 	process_args["--admission-control"]
 	not process_common.arg_values_contains(process_args, "--admission-control", value)
