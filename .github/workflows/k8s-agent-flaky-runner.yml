@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `std` keeps the branch's agent memory limits (700Mi/500Mi), `big` raises it.
+        # `std` keeps the branch's agent memory limit (700Mi), `big` raises it to 2500Mi at runtime, `big` raises it.
         size: [std, big]
         run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
@@ -92,14 +92,6 @@ jobs:
       - name: Check out the repo
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - name: Raise the agent memory limit
-        if: ${{ matrix.size == 'big' }}
-        run: |
-          # The pytest fixture deploys sa-agent-pytest.yml (700Mi); the helm chart template has its own agent (500Mi).
-          sed -i 's/memory: 700Mi/memory: 2500Mi/' tests/test_environments/sa-agent-pytest.yml
-          sed -i 's/memory: 500Mi/memory: 2500Mi/' tests/test_environments/k8s-cloudbeat-tests/templates/standalone-agent.yml
-          git diff --stat
-
       - name: Hermit Environment
         uses: ./.github/actions/hermit
 
@@ -113,6 +105,23 @@ jobs:
         with:
           build-docker-images: 'false'
           docker-images-folder: '/tmp/.docker-images'
+
+      # The agent manifest is baked into the test image (tests/Dockerfile) built in an earlier job, so editing the
+      # file here has no effect. Patch the DaemonSet the test deploys instead; pytest redeploys it per test, so
+      # keep patching until the job ends.
+      - name: Raise the agent memory limit on the running DaemonSet
+        if: ${{ matrix.size == 'big' }}
+        run: |
+          mkdir -p /tmp/k8s-diagnostics
+          setsid nohup bash -c '
+            while true; do
+              limit=$(kubectl --context kind-kind-multi -n kube-system get ds elastic-agent -o jsonpath="{.spec.template.spec.containers[?(@.name==\"elastic-agent\")].resources.limits.memory}" 2>/dev/null)
+              if [ -n "$limit" ] && [ "$limit" != "2500Mi" ]; then
+                echo "$(date +%T) $limit -> 2500Mi"
+                kubectl --context kind-kind-multi -n kube-system set resources ds/elastic-agent -c elastic-agent --limits=memory=2500Mi
+              fi
+              sleep 2
+            done' >/tmp/k8s-diagnostics/memory-patch.log 2>&1 &
 
       - name: Run k8s integration tests
         uses: ./.github/actions/k8s-ci
