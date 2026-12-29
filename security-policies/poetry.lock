@@ -2,15 +2,15 @@
 
 [[package]]
 name = "allure-python-commons"
-version = "2.16.2"
+version = "2.17.0"
 description = "Contains the API for end users as well as helper functions and classes to build Allure adapters for Python test frameworks"
 optional = false
 python-versions = ">=3.6"
 groups = ["main"]
 markers = "sys_platform == \"win32\" or sys_platform == \"emscripten\" or sys_platform != \"win32\" and sys_platform != \"emscripten\""
 files = [
-    {file = "allure_python_commons-2.16.2-py3-none-any.whl", hash = "sha256:0445f2745dfa8af70da1d3261cde2c83d44e7278c105f113ed050b61252f79bd"},
-    {file = "allure_python_commons-2.16.2.tar.gz", hash = "sha256:2df87131ae5cbd941e656a56261000189862ebcb71e4c4435879ee2a7c07daa1"},
+    {file = "allure_python_commons-2.17.0-py3-none-any.whl", hash = "sha256:d77e176436409aeb8d4f47cffbb548b83f12074e0ff93308874e928cfc05dcdf"},
+    {file = "allure_python_commons-2.17.0.tar.gz", hash = "sha256:7fbcace8308604133041caa43e4b18456a5d2aece9d765f86d19fb34a70c6efe"},
 ]
 
 [package.dependencies]
