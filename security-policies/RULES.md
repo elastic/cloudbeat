@@ -16,7 +16,7 @@
 
 #### Manual rules: 19/51 (37%)
 
-#### Integration Tests Coverage: 129/250 (52%)
+#### Integration Tests Coverage: 131/250 (52%)
 
 <details><summary><h3>Full Table 📋</h3></summary>
 
@@ -48,8 +48,8 @@
 | [1.2.11](bundle/compliance/cis_k8s/rules/cis_1_2_11) | API Server                             | Ensure that the admission control plugin AlwaysAdmit is not set                                          | :white_check_mark: | Passed :white_check_mark: / Failed :white_check_mark: | Automated |
 | [1.2.12](bundle/compliance/cis_k8s/rules/cis_1_2_12) | API Server                             | Ensure that the admission control plugin AlwaysPullImages is set                                         | :white_check_mark: |        Passed :x: / Failed :white_check_mark:         | Manual    |
 | [1.2.13](bundle/compliance/cis_k8s/rules/cis_1_2_13) | API Server                             | Ensure that the admission control plugin SecurityContextDeny is set if PodSecurityPolicy is not used     | :white_check_mark: |        Passed :x: / Failed :white_check_mark:         | Manual    |
-| [1.2.14](bundle/compliance/cis_k8s/rules/cis_1_2_14) | API Server                             | Ensure that the admission control plugin ServiceAccount is set                                           | :white_check_mark: |                Passed :x: / Failed :x:                | Automated |
-| [1.2.15](bundle/compliance/cis_k8s/rules/cis_1_2_15) | API Server                             | Ensure that the admission control plugin NamespaceLifecycle is set                                       | :white_check_mark: |        Passed :x: / Failed :white_check_mark:         | Automated |
+| [1.2.14](bundle/compliance/cis_k8s/rules/cis_1_2_14) | API Server                             | Ensure that the admission control plugin ServiceAccount is set                                           | :white_check_mark: |        Passed :white_check_mark: / Failed :x:         | Automated |
+| [1.2.15](bundle/compliance/cis_k8s/rules/cis_1_2_15) | API Server                             | Ensure that the admission control plugin NamespaceLifecycle is set                                       | :white_check_mark: | Passed :white_check_mark: / Failed :white_check_mark: | Automated |
 | [1.2.16](bundle/compliance/cis_k8s/rules/cis_1_2_16) | API Server                             | Ensure that the admission control plugin NodeRestriction is set                                          | :white_check_mark: | Passed :white_check_mark: / Failed :white_check_mark: | Automated |
 | [1.2.17](bundle/compliance/cis_k8s/rules/cis_1_2_17) | API Server                             | Ensure that the --secure-port argument is not set to 0                                                   | :white_check_mark: |        Passed :white_check_mark: / Failed :x:         | Automated |
 | [1.2.18](bundle/compliance/cis_k8s/rules/cis_1_2_18) | API Server                             | Ensure that the --profiling argument is set to false                                                     | :white_check_mark: | Passed :white_check_mark: / Failed :white_check_mark: | Automated |

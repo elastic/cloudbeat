@@ -200,6 +200,14 @@ cis_1_2_13_fail = K8sTestCase(
 #     expected=RULE_FAIL_STATUS,
 # )
 
+# deploy/k8s/kind/kind-test-proc-conf2.yml does not set disable-admission-plugins,
+# so ServiceAccount stays enabled by default
+cis_1_2_14_pass = K8sTestCase(
+    rule_tag=K8S_CIS_1_2_14,
+    resource_name=KUBE_APISERVER,
+    expected=RULE_PASS_STATUS,
+)
+
 
 cis_1_2_15_fail = K8sTestCase(
     rule_tag=K8S_CIS_1_2_15,
@@ -214,12 +222,11 @@ cis_1_2_15_fail = K8sTestCase(
 # deploy/k8s/kind/kind-test-proc-conf2.yml has the following configuration, which should pass the test:
 # enable-admission-plugins: "NodeRestriction,NamespaceLifecycle"
 # disable-admission-plugins is not set
-# It seems like a bug, because the rule is evaluated as failed
-# cis_1_2_15_pass = K8sTestCase(
-#     rule_tag=K8S_CIS_1_2_15,
-#     resource_name=KUBE_APISERVER,
-#     expected=RULE_PASS_STATUS,
-# )
+cis_1_2_15_pass = K8sTestCase(
+    rule_tag=K8S_CIS_1_2_15,
+    resource_name=KUBE_APISERVER,
+    expected=RULE_PASS_STATUS,
+)
 
 cis_1_2_16_fail = K8sTestCase(
     rule_tag=K8S_CIS_1_2_16,
@@ -691,7 +698,8 @@ k8s_process_config_2 = {
     "1.2.11 kube-apiserver --enable-admission-plugins=AlwaysAdmit is not set": cis_1_2_11_pass,
     # "1.2.12 kube-apiserver --enable-admission-plugins=AlwaysPullImages": cis_1_2_12_pass,
     # "1.2.13 kube-apiserver --enable-admission-plugins=SecurityContextDeny": cis_1_2_13_pass,
-    # "1.2.15 kube-apiserver --disable-admission-plugins=NamespaceLifecycle is not set": cis_1_2_15_pass,
+    "1.2.14 kube-apiserver --disable-admission-plugins=ServiceAccount is not set": cis_1_2_14_pass,
+    "1.2.15 kube-apiserver --disable-admission-plugins=NamespaceLifecycle is not set": cis_1_2_15_pass,
     "1.2.16 kube-apiserver --disable-admission-plugins=NodeRestriction is set": cis_1_2_16_pass,
     "1.2.17 kube-apiserver --secure-port=6443": cis_1_2_17_pass,
     "1.2.18 kube-controller --profiling=false": cis_1_2_18_pass,
